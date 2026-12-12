@@ -92,8 +92,6 @@ body.demo-page {
     margin: 0;
     padding: 14px;
     align-items: self-start;
-    border: 5px dashed #ccc;
-    padding: 32px;
 }
 
 .demo-state-name {

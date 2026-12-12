@@ -10,13 +10,13 @@ import {
 import {
   DEFAULT_API,
   DEFAULT_CSS,
-  DEFAULT_LABEL,
   DEFAULT_WORKER,
   SOLVE_TIMEOUT_MS,
   STATE,
   SUBMIT_TIMEOUT_MS,
 } from './constants.js';
 import { SignalCollector } from './signals.js';
+import { createTranslator, resolveLocale } from './i18n.js';
 import { createSolver, SolverError } from './solver.js';
 import { findForm, validateName } from './validation.js';
 import { createView } from './view.js';
@@ -27,10 +27,20 @@ let bootSessionTaken = false;
 
 class BePowElement extends HTMLElement {
   static get observedAttributes() {
-    return ['name', 'mode', 'label'];
+    return ['name', 'mode', 'label', 'lang'];
   }
 
   #view = null;
+  #i18n = null;
+  #statusKey = null;
+  #statusParams = {};
+  #statusVisibleKey = null;
+  #errorKey = null;
+  #errorParams = {};
+  #errorVisibleKey = null;
+  #errorRaw = '';
+  #progressKey = null;
+  #progressParams = {};
   #signals = new SignalCollector();
   #solver = null;
   #form = null;
@@ -71,8 +81,10 @@ class BePowElement extends HTMLElement {
     this.#mode = (this.getAttribute('mode') || 'ticket').trim().toLowerCase();
     if (this.#mode !== 'auto') this.#mode = 'ticket';
 
+    this.#i18n = createTranslator(resolveLocale(this));
     this.#view = createView(this, {
-      label: this.getAttribute('label') || DEFAULT_LABEL,
+      label: this.getAttribute('label') || this.#t('ui.prompt'),
+      strings: this.#viewStrings(),
     });
     this.#view.onChange = this.#onChange;
     this.#view.onRefresh = this.#refresh;
@@ -104,7 +116,14 @@ class BePowElement extends HTMLElement {
   attributeChangedCallback(name) {
     if (!this.#initialized) return;
     if (name === 'label') {
-      this.#view?.setLabel(this.getAttribute('label') || DEFAULT_LABEL);
+      this.#view?.setLabel(this.getAttribute('label') || this.#t('ui.prompt'));
+      return;
+    }
+    if (name === 'lang') {
+      this.#i18n = createTranslator(resolveLocale(this));
+      this.#view?.setStrings(this.#viewStrings());
+      this.#view?.setLabel(this.getAttribute('label') || this.#t('ui.prompt'));
+      this.#repaint();
       return;
     }
     if (name === 'mode') {
@@ -155,7 +174,7 @@ class BePowElement extends HTMLElement {
     this.#lockTotal = 0;
 
     this.#view?.setChecked(false);
-    this.#view?.setStatus('');
+    this.#setStatus(null);
     this.#view?.showRefresh(false);
     this.#view?.setRefreshEnabled(false);
     this.#setState(STATE.IDLE);
@@ -255,7 +274,7 @@ class BePowElement extends HTMLElement {
     if (!validateName(name)) {
       this.#failConfig(
         ERROR_CODES.INVALID_NAME,
-        'Missing or invalid name attribute (letters, digits, - and _).',
+        'error.invalidName',
       );
       return;
     }
@@ -265,7 +284,7 @@ class BePowElement extends HTMLElement {
     if (!form) {
       this.#failConfig(
         ERROR_CODES.FORM_MISSING,
-        'The component must be placed inside a form.',
+        'error.formMissing',
       );
       return;
     }
@@ -274,7 +293,7 @@ class BePowElement extends HTMLElement {
     if (!this.#boot || typeof this.#boot.sid !== 'string' || !this.#boot.sid) {
       this.#failConfig(
         ERROR_CODES.BOOT_MISSING,
-        'be-pow boot not found. Reload the page.',
+        'error.bootMissing',
       );
       return;
     }
@@ -304,7 +323,6 @@ class BePowElement extends HTMLElement {
     if (this.#lockUntil && this.#lockUntil > this.#now()) {
       this.#enterLocked('attempts', this.#lockUntil, {
         code: ERROR_CODES.LOCKED,
-        message: 'Too many attempts. Wait before trying again.',
       }, false);
       return;
     }
@@ -312,14 +330,13 @@ class BePowElement extends HTMLElement {
     if (this.#ownsBootSession && (!Number.isFinite(this.#sessionExp) || this.#sessionExp <= this.#now())) {
       this.#enterLocked('expired', null, {
         code: ERROR_CODES.SESSION_EXPIRED,
-        message: 'Session expired. Click Refresh.',
       }, false);
       return;
     }
 
     this.#setState(STATE.IDLE);
     this.#view?.setChecked(false);
-    this.#view?.setStatus('');
+    this.#setStatus(null);
     this.#view?.showRefresh(false);
     this.#view?.setDisabled(false);
     this.#startTimer();
@@ -329,7 +346,7 @@ class BePowElement extends HTMLElement {
     if (!this.#ownsBootSession) void this.#loadSession();
   }
 
-  #failConfig(code, message) {
+  #failConfig(code, key) {
     this.#cancel();
     if (this.#timerId) {
       clearInterval(this.#timerId);
@@ -337,10 +354,10 @@ class BePowElement extends HTMLElement {
     }
     this.#setState(STATE.INVALID);
     this.#view?.setChecked(false);
-    this.#view?.setError(message);
+    this.#setError(key);
     this.#view?.showFullBorder();
     this.#view?.showRefresh(false);
-    this.#emitError(code, message, null);
+    this.#emitError(code, this.#errorText(), null);
   }
 
   #setState(state) {
@@ -350,6 +367,98 @@ class BePowElement extends HTMLElement {
     this.#view.setBusy(state === STATE.CHECKING);
     this.#view.setDisabled(state === STATE.INVALID || state === STATE.LOCKED);
     if (state !== STATE.LOCKED) this.#view.setLockReason(null);
+  }
+
+  #viewStrings() {
+    return {
+      help: this.#t('ui.help'),
+      refresh: this.#t('ui.refresh'),
+      refreshAria: this.#t('ui.refreshAria'),
+    };
+  }
+
+  #t(key, params = {}) {
+    const values = { ...params };
+    if (typeof values.hashes === 'number') values.count = this.#i18n.compact(values.hashes);
+    if (typeof values.minutes === 'number') values.when = this.#i18n.duration(values.minutes);
+    return this.#i18n.t(key, values);
+  }
+
+  #errorText() {
+    let message = this.#errorKey ? this.#t(this.#errorKey, this.#errorParams) : this.#errorRaw;
+    if (this.#errorParams.attempts != null) {
+      message = this.#t('error.withAttempts', { message, count: this.#errorParams.attempts });
+    }
+    return message;
+  }
+
+  #repaint() {
+    if (!this.#view) return;
+    if (this.#errorKey || this.#errorRaw) {
+      const message = this.#errorText();
+      const visible = this.#errorVisibleKey
+        ? this.#t(this.#errorVisibleKey, this.#errorParams)
+        : message;
+      this.#view.setError(message, visible);
+      return;
+    }
+    if (this.#statusKey) {
+      const text = this.#t(this.#statusKey, this.#statusParams);
+      const visible = this.#statusVisibleKey
+        ? this.#t(this.#statusVisibleKey, this.#statusParams)
+        : undefined;
+      this.#view.setStatus(text, visible);
+    } else {
+      this.#view.setStatus('');
+    }
+    if (this.#progressKey) {
+      this.#view.setProgress(this.#t(this.#progressKey, this.#progressParams));
+    }
+  }
+
+  #setStatus(key, params = {}, visibleKey = null) {
+    this.#statusKey = key || null;
+    this.#statusParams = params;
+    this.#statusVisibleKey = visibleKey;
+    this.#errorKey = null;
+    this.#errorParams = {};
+    this.#errorVisibleKey = null;
+    this.#errorRaw = '';
+    this.#progressKey = null;
+    this.#progressParams = {};
+    this.#repaint();
+  }
+
+  #setError(key, params = {}, visibleKey = null, raw = '') {
+    this.#errorKey = key || null;
+    this.#errorParams = params;
+    this.#errorVisibleKey = visibleKey;
+    this.#errorRaw = raw || '';
+    this.#statusKey = null;
+    this.#statusParams = {};
+    this.#statusVisibleKey = null;
+    this.#progressKey = null;
+    this.#progressParams = {};
+    this.#repaint();
+  }
+
+  #setProgress(key, params = {}) {
+    this.#progressKey = key;
+    this.#progressParams = params;
+    this.#repaint();
+  }
+
+  #apiErrorKey(error) {
+    const keys = {
+      NETWORK: 'error.network',
+      SOLVE_INVALID: 'error.solveInvalid',
+      CHALLENGE_EXPIRED: 'error.challengeStale',
+      CHALLENGE_CONSUMED: 'error.challengeStale',
+      SESSION_SOLVED: 'error.sessionConflict',
+      SESSION_CLAIMED: 'error.sessionConflict',
+      SESSION_UNBOUND: 'error.sessionConflict',
+    };
+    return keys[error.code] || null;
   }
 
   #bindForm() {
@@ -414,10 +523,10 @@ class BePowElement extends HTMLElement {
     }
     if (this.#state !== STATE.SUCCESS || !this.#ticket) {
       event.preventDefault();
-      this.#view?.setError('Solve the captcha before submitting.');
+      this.#setError('error.notReady');
       this.#emitError(
         ERROR_CODES.NOT_READY,
-        'Solve the captcha before submitting.',
+        this.#errorText(),
         null,
       );
       return;
@@ -433,7 +542,7 @@ class BePowElement extends HTMLElement {
     this.#setState(STATE.CHECKING);
     this.#view?.setChecked(true);
     this.#view?.showRefresh(false);
-    this.#view?.setStatus('Preparing…');
+    this.#setStatus('status.preparing');
 
     const abort = new AbortController();
     this.#abort = abort;
@@ -444,7 +553,7 @@ class BePowElement extends HTMLElement {
         if (runId !== this.#runId) return;
       }
 
-      this.#view?.setStatus('Requesting challenge…');
+      this.#setStatus('status.requesting');
       let challenge;
       try {
         challenge = await requestChallenge(
@@ -478,7 +587,7 @@ class BePowElement extends HTMLElement {
       this.#attemptsLeft = typeof challenge.attempts_left === 'number'
         ? challenge.attempts_left
         : null;
-      this.#view?.setStatus('Solving proof of work…');
+      this.#setStatus('status.solving');
 
       this.#solver = createSolver(this.#workerUrl());
       const startedAt = performance.now();
@@ -487,12 +596,12 @@ class BePowElement extends HTMLElement {
         timeoutMs: SOLVE_TIMEOUT_MS,
         onProgress: (progress) => {
           if (runId !== this.#runId) return;
-          this.#view?.setProgress(`${formatHashes(progress.hashes)} hashes`);
+          this.#setProgress('progress.hashes', { hashes: progress.hashes });
         },
       });
       if (runId !== this.#runId) return;
 
-      this.#view?.setStatus('Validating…');
+      this.#setStatus('status.validating');
       const duration = Math.round(performance.now() - startedAt);
       const response = await submitSolution(
         this.#apiBase(),
@@ -514,7 +623,7 @@ class BePowElement extends HTMLElement {
       this.#setState(STATE.SUCCESS);
       this.#view?.setChecked(true);
       this.#view?.setDisabled(false);
-      this.#view?.setStatus('Verified');
+      this.#setStatus('status.verified');
       this.#startTimer();
 
       this.#emit(EVENTS.SUCCESS, {
@@ -545,10 +654,7 @@ class BePowElement extends HTMLElement {
       if (error.status === 423 || error.code === ERROR_CODES.LOCKED) {
         const until = error.lockedUntil
           || (error.retryAfter ? this.#now() + error.retryAfter * 1000 : this.#now() + 15 * 60 * 1000);
-        this.#enterLocked('attempts', until, {
-          code: ERROR_CODES.LOCKED,
-          message: error.message || 'Too many attempts. Wait before trying again.',
-        });
+        this.#enterLocked('attempts', until, { code: ERROR_CODES.LOCKED });
         return;
       }
 
@@ -557,7 +663,6 @@ class BePowElement extends HTMLElement {
           code: error.code === 'TOKEN_EXPIRED'
             ? ERROR_CODES.TOKEN_EXPIRED
             : ERROR_CODES.SESSION_EXPIRED,
-          message: error.message || 'Session expired. Click Refresh.',
         });
         return;
       }
@@ -570,13 +675,15 @@ class BePowElement extends HTMLElement {
         this.#needsSession = true;
       }
 
+      const key = this.#apiErrorKey(error);
+      const attempts = typeof error.attemptsLeft === 'number' ? error.attemptsLeft : null;
       this.#setState(STATE.ERROR);
       this.#view?.setChecked(false);
-      this.#view?.setError(this.#errorMessage(error));
+      this.#setError(key, { attempts }, null, error.message || '');
       this.#view?.showRefresh(false);
       if (hadFocus) this.#view?.focusCheckbox();
       this.#startTimer();
-      this.#emitError(error.code, error.message, error);
+      this.#emitError(error.code, this.#errorText(), error);
       return;
     }
 
@@ -584,34 +691,24 @@ class BePowElement extends HTMLElement {
       const code = error.code === 'SOLVE_TIMEOUT'
         ? ERROR_CODES.SOLVE_TIMEOUT
         : ERROR_CODES.WORKER_ERROR;
+      const key = error.code === 'SOLVE_TIMEOUT' ? 'error.timeout' : 'error.worker';
       this.#setState(STATE.ERROR);
       this.#view?.setChecked(false);
-      this.#view?.setError(error.message || 'Worker error.');
+      this.#setError(key);
       this.#view?.showRefresh(false);
       if (hadFocus) this.#view?.focusCheckbox();
       this.#startTimer();
-      this.#emitError(code, error.message || 'Worker error.', null);
+      this.#emitError(code, this.#errorText(), null);
       return;
     }
 
     this.#setState(STATE.ERROR);
     this.#view?.setChecked(false);
-    this.#view?.setError('Unexpected error.');
+    this.#setError('error.unexpected');
     this.#view?.showRefresh(false);
     if (hadFocus) this.#view?.focusCheckbox();
     this.#startTimer();
-    this.#emitError(ERROR_CODES.NETWORK, 'Unexpected error.', null);
-  }
-
-  #errorMessage(error) {
-    const message = error.message || 'Failure.';
-    if (typeof error.attemptsLeft === 'number') {
-      const suffix = error.attemptsLeft > 1
-        ? `${error.attemptsLeft} attempts left`
-        : `${error.attemptsLeft} attempt left`;
-      return `${message} (${suffix})`;
-    }
-    return message;
+    this.#emitError(ERROR_CODES.NETWORK, this.#errorText(), null);
   }
 
   #enterLocked(reason, until, info = {}, notify = true) {
@@ -627,26 +724,26 @@ class BePowElement extends HTMLElement {
     this.#milestones.clear();
     this.#milestoneKey = '';
 
-    let message = info.message || (reason === 'attempts'
-      ? 'Too many attempts. Wait before trying again.'
-      : 'Session expired. Click Refresh.');
-    if (reason === 'attempts' && this.#lockUntil) {
-      const minutes = Math.max(1, Math.ceil((this.#lockUntil - this.#now()) / 60000));
-      message = `Too many attempts. Try again in ${minutes} minute${minutes > 1 ? 's' : ''}.`;
-    }
-    if (reason === 'expired' && !/refresh/i.test(message)) {
-      message = `${message} Click Refresh.`;
+    const params = {};
+    let key;
+    let visibleKey = null;
+    if (reason === 'attempts') {
+      params.minutes = this.#lockUntil
+        ? Math.max(1, Math.ceil((this.#lockUntil - this.#now()) / 60000))
+        : 15;
+      key = 'lock.attempts';
+    } else {
+      const base = info.code === ERROR_CODES.TOKEN_EXPIRED ? 'token.expired' : 'session.expired';
+      key = `${base}.alert`;
+      visibleKey = base;
     }
 
     const withRefresh = reason === 'expired';
-    const visibleMessage = withRefresh
-      ? message.replace(/\s*Refresh(?:\.| to continue\.)?\s*$/i, '').trimEnd()
-      : message;
 
     this.#setState(STATE.LOCKED);
     this.#view?.setLockReason(reason);
     this.#view?.setChecked(false);
-    this.#view?.setError(message, visibleMessage);
+    this.#setError(key, params, visibleKey);
     this.#view?.showRefresh(withRefresh);
     this.#view?.setRefreshEnabled(true);
 
@@ -667,7 +764,7 @@ class BePowElement extends HTMLElement {
       const code = info.code || (reason === 'attempts'
         ? ERROR_CODES.LOCKED
         : ERROR_CODES.SESSION_EXPIRED);
-      this.#emitError(code, message, null);
+      this.#emitError(code, this.#errorText(), null);
     }
   }
 
@@ -743,7 +840,7 @@ class BePowElement extends HTMLElement {
     this.#tokenTotal = 0;
 
     this.#setState(STATE.CHECKING);
-    this.#view?.setStatus('New session…');
+    this.#setStatus('status.newSession');
 
     const abort = new AbortController();
     this.#abort = abort;
@@ -753,7 +850,7 @@ class BePowElement extends HTMLElement {
       if (runId !== this.#runId) return;
       this.#setState(STATE.IDLE);
       this.#view?.setChecked(false);
-      this.#view?.setStatus('');
+      this.#setStatus(null);
       this.#view?.showRefresh(false);
       this.#lockedReason = null;
       this.#lockUntil = null;
@@ -811,7 +908,7 @@ class BePowElement extends HTMLElement {
         if (remaining <= 0) {
           this.#lockUntil = null;
           this.#view.setLockReason('expired');
-          this.#view.setStatus('Lock expired. Click Refresh.', 'Lock expired. Click');
+          this.#setStatus('lock.expired.alert', {}, 'lock.expired');
           this.#view.showRefresh(true);
           this.#view.setRefreshEnabled(true);
         }
@@ -841,12 +938,10 @@ class BePowElement extends HTMLElement {
       if (isToken) {
         this.#enterLocked('expired', null, {
           code: ERROR_CODES.TOKEN_EXPIRED,
-          message: 'Token expired. Click Refresh.',
         });
       } else {
         this.#enterLocked('expired', null, {
           code: ERROR_CODES.SESSION_EXPIRED,
-          message: 'Session expired. Click Refresh.',
         });
       }
     }
@@ -859,19 +954,19 @@ class BePowElement extends HTMLElement {
       this.#milestones.clear();
     }
 
-    const label = kind === 'lock'
-      ? 'Lock ends'
+    const base = kind === 'lock'
+      ? 'milestone.lock'
       : kind === 'token'
-        ? 'Token expires'
-        : 'Session expires';
+        ? 'milestone.token'
+        : 'milestone.session';
 
     if (remaining <= 60000 && remaining > 30000 && !this.#milestones.has(60000)) {
       this.#milestones.add(60000);
-      this.#view?.announce(`${label} in 1 minute.`);
+      this.#view?.announce(this.#t(base, { when: this.#i18n.relative(1, 'minute') }));
     }
     if (remaining <= 30000 && remaining > 0 && !this.#milestones.has(30000)) {
       this.#milestones.add(30000);
-      this.#view?.announce(`${label} in 30 seconds.`);
+      this.#view?.announce(this.#t(base, { when: this.#i18n.relative(30, 'second') }));
     }
   }
 
@@ -900,7 +995,7 @@ class BePowElement extends HTMLElement {
     if (!this.#form || this.#submitting) return;
     this.#submitting = true;
     this.#view?.setSubmitting(true);
-    this.#view?.setStatus('Submitting form…');
+    this.#setStatus('status.submitting');
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), SUBMIT_TIMEOUT_MS);
@@ -926,10 +1021,10 @@ class BePowElement extends HTMLElement {
 
       if (!response.ok) {
         const code = data?.error?.code || ERROR_CODES.SUBMIT_FAILED;
-        const message = data?.error?.message || 'Submission failed.';
+        const message = data?.error?.message || this.#t('error.submitFailed');
         this.#setState(STATE.ERROR);
         this.#view?.setChecked(false);
-        this.#view?.setError(message);
+        this.#setError(null, {}, null, message);
         this.#emitError(code, message, null);
         return;
       }
@@ -937,7 +1032,7 @@ class BePowElement extends HTMLElement {
       this.#tokenExp = null;
       this.#tokenTotal = 0;
       this.#view?.showFullBorder();
-      this.#view?.setStatus('Form submitted.');
+      this.#setStatus('status.submitted');
       this.#emit(EVENTS.SUBMITTED, {
         formId: this.#name,
         status: response.status,
@@ -947,8 +1042,8 @@ class BePowElement extends HTMLElement {
     } catch {
       this.#setState(STATE.ERROR);
       this.#view?.setChecked(false);
-      this.#view?.setError('Network error while submitting.');
-      this.#emitError(ERROR_CODES.SUBMIT_FAILED, 'Network error while submitting.', null);
+      this.#setError('error.submitNetwork');
+      this.#emitError(ERROR_CODES.SUBMIT_FAILED, this.#errorText(), null);
     } finally {
       clearTimeout(timer);
       this.#submitting = false;
@@ -963,13 +1058,6 @@ class BePowElement extends HTMLElement {
 
 function isAbort(error) {
   return Boolean(error) && (error.name === 'AbortError' || error.code === 20);
-}
-
-function formatHashes(value) {
-  const number = Number(value) || 0;
-  if (number >= 1000000) return `${(number / 1000000).toFixed(1)}M`;
-  if (number >= 1000) return `${(number / 1000).toFixed(1)}k`;
-  return String(number);
 }
 
 if (!customElements.get(TAG)) {

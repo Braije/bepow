@@ -1,4 +1,6 @@
-# be-pow — POC
+# be-pow (POC)
+
+![be-pow solving a proof of work](checking.png)
 
 Proof-of-work captcha web component. The user ticks a checkbox; the component requests a challenge, solves it in a Web Worker, receives a **signed token**, and injects it into the form. The server verifies the token before accepting the submission.
 

@@ -1,6 +1,6 @@
 let viewCounter = 0;
 
-export function createView(host, { label }) {
+export function createView(host, { label, strings }) {
   const uid = `bepow-${++viewCounter}`;
   const inputId = `${uid}-input`;
   const statusId = `${uid}-status`;
@@ -50,6 +50,7 @@ export function createView(host, { label }) {
   const progress = root.querySelector('.bp-progress');
   const live = root.querySelector('.bp-live');
   const alert = root.querySelector('.bp-alert');
+  const help = root.querySelector(`#${helpId}`);
   const gaugeValue = root.querySelector('.bp-gauge-value');
   const refresh = root.querySelector('.bp-refresh');
 
@@ -57,6 +58,9 @@ export function createView(host, { label }) {
   checkbox.setAttribute('aria-label', label);
   status.textContent = label;
   status.dataset.prompt = 'true';
+  help.textContent = strings.help;
+  refresh.textContent = strings.refresh;
+  refresh.setAttribute('aria-label', strings.refreshAria);
 
   let defaultLabel = label;
 
@@ -74,6 +78,12 @@ export function createView(host, { label }) {
       defaultLabel = text;
       checkbox.setAttribute('aria-label', text);
       if (status.dataset.prompt === 'true') status.textContent = text;
+    },
+
+    setStrings(next) {
+      help.textContent = next.help;
+      refresh.textContent = next.refresh;
+      refresh.setAttribute('aria-label', next.refreshAria);
     },
 
     setLockReason(reason) {

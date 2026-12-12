@@ -1,6 +1,7 @@
 {
   "name": "be-pow",
   "version": "0.0.0-poc",
+  "author": "Braije Christophe",
   "private": true,
   "type": "module",
   "description": "Proof-of-work captcha web component - POC (Bun + vanilla JS + MySQL)",
