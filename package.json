@@ -1,0 +1,13 @@
+{
+  "name": "be-pow",
+  "version": "0.0.0-poc",
+  "private": true,
+  "type": "module",
+  "description": "Proof-of-work captcha web component - POC (Bun + vanilla JS + MySQL)",
+  "scripts": {
+    "build": "bun build src/client/bepow.js --outfile dist/bepow.js --target browser --format iife --minify && bun build src/worker/pow-worker.js --outfile dist/pow-worker.js --target browser --format iife --minify",
+    "dev": "bun scripts/dev.js",
+    "start": "bun run build && bun src/server/index.js",
+    "migrate": "bun scripts/migrate.js"
+  }
+}

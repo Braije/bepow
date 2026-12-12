@@ -1,0 +1,428 @@
+be-pow {
+  --bepow-accent: #2563eb;
+  --bepow-ink: #111827;
+  --bepow-muted: #6b7280;
+  --bepow-border: #6b7280;
+  --bepow-border-soft: #d1d5db;
+  --bepow-bg: #ffffff;
+  --bepow-success: #047857;
+  --bepow-danger: #b91c1c;
+  --bepow-warning: #c2410c;
+  --bepow-radius: 4px;
+  --bepow-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  display: block;
+  color: var(--bepow-ink);
+  font-family: var(--bepow-font);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bp-root {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  max-width: 100%;
+  padding: 12px 24px 12px 12px;
+  background: var(--bepow-bg);
+  border: 1px solid var(--bepow-border-soft);
+  border-radius: var(--bepow-radius);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.bp-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+/*
+ * The square is the visual proxy for the native checkbox. Its border is drawn
+ * by the gauge below: a colored segment that shrinks with the remaining
+ * lifetime, on a white background.
+ */
+
+.bp-box {
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  top: 5px;
+  left: 2px;
+}
+
+.bp-root:focus {
+  outline: none;
+}
+
+.bp-icon {
+  display: none;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bp-icon-check {
+  color: var(--bepow-success);
+}
+
+.bp-icon-lock {
+  color: var(--bepow-danger);
+}
+
+.bp-icon-clock {
+  color: var(--bepow-warning);
+}
+
+.bp-root:focus-within {
+    border-color: var(--bepow-accent);
+}
+.bp-root:focus-within .bp-status {
+    color: var(--bepow-accent);
+}
+
+.bp-root[data-state="idle"]:hover {
+    border-color: var(--bepow-accent);
+}
+
+.bp-root[data-state="idle"]:hover .bp-status {
+    color: var(--bepow-accent);
+}
+
+.bp-root[data-busy="true"] {
+    border-color: var(--bepow-accent);
+}
+.bp-root[data-busy="true"] .bp-status {
+    color: var(--bepow-accent);
+}
+
+.bp-root[data-state="success"] {
+    border-color: var(--bepow-success);
+}
+
+.bp-root[data-state="attempts"],
+.bp-root[data-reason="expired"] {
+    border-color: var(--bepow-warning);
+}
+
+.bp-root[data-state="error"],
+.bp-root[data-state="invalid"],
+.bp-root[data-state="locked"] {
+    border-color: var(--bepow-danger);
+}
+
+.bp-root[data-state="success"] .bp-icon-check,
+.bp-root[data-state="locked"][data-reason="attempts"] .bp-icon-lock,
+.bp-root[data-state="invalid"] .bp-icon-lock,
+.bp-root[data-state="locked"][data-reason="expired"] .bp-icon-clock {
+  display: block;
+}
+
+.bp-gauge {
+  position: absolute;
+  inset: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.bp-gauge-track,
+.bp-gauge-value {
+  fill: none;
+  stroke-width: 2;
+}
+
+.bp-gauge-track {
+  stroke: var(--bepow-border-soft);
+}
+
+.bp-gauge-value {
+  color: var(--bepow-muted);
+  stroke: currentColor;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.45s linear, color 0.3s ease;
+}
+
+.bp-root[data-state="idle"]:hover .bp-gauge-value,
+.bp-root[data-state="idle"]:focus .bp-gauge-value,
+.bp-root[data-state="idle"] .bp-input:focus-visible + .bp-box .bp-gauge-value {
+  color: var(--bepow-accent);
+}
+
+.bp-root[data-state="error"] .bp-gauge-value {
+  color: var(--bepow-danger);
+}
+
+.bp-root[data-state="success"] .bp-gauge,
+.bp-root[data-state="locked"] .bp-gauge,
+.bp-root[data-state="invalid"] .bp-gauge {
+  display: none;
+}
+
+.bp-root[data-state="checking"] .bp-gauge-track {
+  display: none;
+}
+
+.bp-root[data-state="checking"] .bp-gauge-value {
+  color: var(--bepow-accent);
+  stroke-dasharray: 0.05 0.04;
+  animation: bp-dash 1s linear infinite;
+}
+
+@keyframes bp-dash {
+  from {
+    stroke-dashoffset: 0;
+  }
+
+  to {
+    stroke-dashoffset: -0.36;
+  }
+}
+
+.bp-details {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bp-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.3em;
+  min-height: 27px;
+}
+
+.bp-toggle {
+  display: block;
+  flex: 0 1 auto;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.bp-status {
+  display: inline;
+  font-size: 16px;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--bepow-ink);
+  overflow-wrap: anywhere;
+}
+
+.bp-status:focus-visible {
+  outline: 3px solid var(--bepow-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.bp-progress {
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--bepow-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bp-progress:empty {
+  display: none;
+}
+
+.bp-root[data-state="success"] .bp-status {
+  color: var(--bepow-success);
+}
+
+.bp-root[data-state="error"] .bp-status,
+.bp-root[data-state="locked"] .bp-status,
+.bp-root[data-state="invalid"] .bp-status {
+  color: var(--bepow-danger);
+  font-weight: 400;
+}
+
+.bp-root[data-state="locked"][data-reason="expired"] .bp-status {
+  color: var(--bepow-warning);
+}
+
+.bp-refresh {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  min-height: 0;
+  margin-top: 0;
+  padding: 0;
+  appearance: none;
+  background: none;
+  border: 0;
+  color: var(--bepow-accent);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+  font-weight: 400;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bp-refresh[hidden] {
+  display: none;
+}
+
+.bp-refresh:focus-visible {
+  outline: 3px solid var(--bepow-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.bp-refresh:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bp-root[data-state="locked"] .bp-box,
+.bp-root[data-state="invalid"] .bp-box {
+  cursor: not-allowed;
+}
+
+.bp-root[data-state="locked"] .bp-toggle,
+.bp-root[data-state="invalid"] .bp-toggle {
+  cursor: default;
+}
+
+.bp-root[data-busy="true"],
+.bp-root[data-busy="true"] .bp-box {
+  cursor: progress;
+}
+
+.bp-root[data-submitting="true"] {
+  opacity: 0.7;
+}
+
+@media (max-width: 520px) {
+  .bp-root {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .bp-box {
+    flex: 0 0 30px;
+    width: 30px;
+    height: 30px;
+  }
+
+  .bp-line {
+    min-height: 30px;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .bp-gauge-track {
+    stroke: var(--bepow-muted);
+  }
+
+  .bp-refresh {
+    text-decoration-thickness: 2px;
+  }
+}
+
+@media (forced-colors: active) {
+  .bp-root {
+    background: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+
+  .bp-box {
+    background: Canvas;
+  }
+
+  .bp-icon {
+    color: CanvasText;
+  }
+
+  .bp-root[data-state="success"] .bp-icon-check {
+    color: Highlight;
+  }
+
+  .bp-gauge-track {
+    stroke: GrayText;
+  }
+
+  .bp-gauge-value {
+    stroke: Highlight;
+  }
+
+  .bp-input:focus-visible + .bp-box,
+  .bp-refresh:focus-visible,
+  .bp-status:focus-visible {
+    outline: 3px solid Highlight;
+  }
+
+  .bp-status,
+  .bp-progress {
+    color: CanvasText;
+  }
+
+  .bp-root[data-state="success"] .bp-status {
+    color: CanvasText;
+  }
+
+  .bp-root[data-state="error"] .bp-status,
+  .bp-root[data-state="locked"] .bp-status,
+  .bp-root[data-state="invalid"] .bp-status {
+    color: CanvasText;
+    font-weight: 700;
+    text-decoration: underline;
+  }
+
+  .bp-refresh {
+    background: Canvas;
+    border: 0;
+    color: LinkText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bp-box,
+  .bp-root,
+  .bp-gauge-value {
+    transition: none;
+  }
+
+  .bp-gauge-value {
+    animation: none;
+  }
+}

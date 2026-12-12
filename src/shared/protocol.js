@@ -1,0 +1,28 @@
+export const API_BASE = '/rest/bepow';
+
+export const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+export const TICKET_FIELD_RE = /^bepow_[a-z0-9]{6,32}$/;
+
+export const EVENTS = Object.freeze({
+  SUCCESS: 'be:pow:success',
+  ERROR: 'be:pow:error',
+  SUBMITTED: 'be:pow:submitted',
+});
+
+export const ERROR_CODES = Object.freeze({
+  INVALID_NAME: 'INVALID_NAME',
+  FORM_MISSING: 'FORM_MISSING',
+  BOOT_MISSING: 'BOOT_MISSING',
+  NETWORK: 'NETWORK',
+  CHALLENGE_REFUSED: 'CHALLENGE_REFUSED',
+  SOLVE_TIMEOUT: 'SOLVE_TIMEOUT',
+  SOLVE_REJECTED: 'SOLVE_REJECTED',
+  SESSION_EXPIRED: 'SESSION_EXPIRED',
+  TOKEN_EXPIRED: 'TOKEN_EXPIRED',
+  LOCKED: 'LOCKED',
+  NO_TICKET: 'NO_TICKET',
+  SUBMIT_FAILED: 'SUBMIT_FAILED',
+  NOT_READY: 'NOT_READY',
+  VALIDATION_FAILED: 'VALIDATION_FAILED',
+  WORKER_ERROR: 'WORKER_ERROR',
+});
