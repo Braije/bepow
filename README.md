@@ -98,10 +98,10 @@ Then open <http://localhost:3100/demo>.
 
 ```text
 GET /rest/bepow/bepow.js
-  → dynamic script: signed boot { sid, iat, exp, now, assets, lockedUntil } + minified core
+  → dynamic script: boot { now, assets, lockedUntil } + minified core
 
-POST /rest/bepow/challenge   { sid, form_id, signals }
-  → PoW challenge + difficulty
+POST /rest/bepow/challenge   { sid?, form_id, signals }
+  → creates the session if needed, PoW challenge + difficulty
 
 Web Worker
   → finds a nonce such that sha256(challenge + ":" + nonce) starts with N hex zeros
@@ -114,11 +114,11 @@ Submission (developer backend)
 ```
 
 - **Initialization:** the component renders nothing until its dictionary and stylesheet are ready; the English catalog is bundled, other EU27 languages are fetched, and a submit during that window is blocked.
-- **No session at page load:** the script request creates the signed boot session; the component creates a session only when the visitor ticks the box (or clicks Refresh).
-- **Limits:** an in-memory sliding window limits script/session/challenge/solve/check/redeem calls per visitor and per IP, and a per-process in-flight cap (`BEPOW_MAX_IN_FLIGHT`, 200) returns `503` with `Retry-After` when saturated. JSON bodies are capped at 10 KB, the demo form at 64 KB, and the server enforces a 128 KB hard cap. A rejected request returns `429` with `Retry-After` or `413 BODY_TOO_LARGE`. The HTTP server uses a 30 s idle timeout; MySQL connections use a 10 s connect timeout.
-- **Terminal cleanup:** a challenge row is deleted once `solve` has processed it (success or failure); the session row is deleted after a successful `solve`. The ticket is self-contained, so later calls answer `SESSION_UNKNOWN` / `CHALLENGE_UNKNOWN` instead of `SESSION_SOLVED` / `CHALLENGE_CONSUMED`.
-- **Retention:** after `script`, `session` and `redeem`, the server opportunistically purges expired sessions/challenges/tickets and stale visitors, at most once per `BEPOW_PURGE_INTERVAL_MS` (1 hour). Expiry keeps a 1-hour grace margin; visitor rows without a lock are removed after 30 days. The purge is throttled in MySQL through `bepow_meta`, so several processes cannot purge at the same time.
-- **Session:** 5 min, maximum 3 `solve` failures.
+- **No session at page load:** the script request returns a sessionless boot (`now`, assets, lock); the first `POST /challenge` creates the session for that instance. There is no `POST /session`.
+- **Limits:** an in-memory sliding window limits script/challenge/solve/check/redeem calls per visitor and per IP, and a per-process in-flight cap (`BEPOW_MAX_IN_FLIGHT`, 200) returns `503` with `Retry-After` when saturated. JSON bodies are capped at 10 KB, the demo form at 64 KB, and the server enforces a 128 KB hard cap. A rejected request returns `429` with `Retry-After` or `413 BODY_TOO_LARGE`. The HTTP server uses a 30 s idle timeout; MySQL connections use a 10 s connect timeout.
+- **Terminal cleanup:** a challenge row is deleted once `solve` has processed it (success or failure); the session row is deleted after a successful `solve`. A later `solve` with the old session returns `SESSION_UNKNOWN`; a new `challenge` creates a fresh session. The ticket is self-contained.
+- **Retention:** after `script`, `challenge` and `redeem`, the server opportunistically purges expired sessions/challenges/tickets and stale visitors, at most once per `BEPOW_PURGE_INTERVAL_MS` (1 hour). Expiry keeps a 1-hour grace margin; visitor rows without a lock are removed after 30 days. The purge is throttled in MySQL through `bepow_meta`, so several processes cannot purge at the same time.
+- **Session:** 5 min from the first challenge, maximum 3 `solve` failures.
 - **Hard lock:** on the 3rd server failure the visitor is locked for 15 min (a reload shows the same lock).
 - **Gauge:** the square border is the lifetime gauge (session before success, ticket after); it shrinks with the remaining time. Icons replace it in terminal states.
 - **Mobile:** Pointer Events, targets ≥ 44 px, `prefers-reduced-motion`.
@@ -133,11 +133,10 @@ The component must be inside a `<form>` and have a valid `name` attribute (`^[A-
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/rest/bepow/bepow.js` | Script + signed boot (`no-store`) |
+| GET | `/rest/bepow/bepow.js` | Script + sessionless boot (`no-store`) |
 | GET | `/rest/bepow/bepow.js?lang=xx` | Forced locale: boot + core + one catalog, no detection |
 | GET | `/rest/bepow/i18n/<lang>.json` | On-demand EU27 catalog (ETag) |
-| POST | `/rest/bepow/session` | New session (respects locks) |
-| POST | `/rest/bepow/challenge` | Request a challenge |
+| POST | `/rest/bepow/challenge` | Create the session if needed, bind the form, return a challenge |
 | POST | `/rest/bepow/solve` | Verify the nonce and issue the ticket |
 | POST | `/rest/bepow/check` | **Non-consuming** verification |
 | POST | `/rest/bepow/redeem` | Atomic consumption + `payload_hash` |
@@ -161,7 +160,7 @@ The PoW is `hex(sha256(challenge + ":" + nonce))` with `difficulty` leading hex 
 |---|---|---|
 | `BEPOW_PORT` | `3100` | HTTP port |
 | `BEPOW_MYSQL_URL` | `mysql://root:@127.0.0.1:3306/bepow` | `Bun.SQL` connection |
-| `BEPOW_HMAC_SECRET` | (dev) | Boot/ticket signatures and visitor keys |
+| `BEPOW_HMAC_SECRET` | (dev) | Ticket signatures and visitor keys |
 | `BEPOW_ENV` | (unset) | `production` enables fail-closed configuration validation (`NODE_ENV` also works) |
 | `BEPOW_SESSION_TTL_MS` | `300000` | Session lifetime (5 min) |
 | `BEPOW_CHALLENGE_TTL_MS` | `120000` | Challenge lifetime |
@@ -236,7 +235,7 @@ bun test
 
 Covers configuration validation, canonical payloads, SHA-256/HMAC helpers, ticket decoding/expiry, i18n catalog parity, rate limiting, purge batching and schema checks. No database is required.
 
-The integration test starts a real server against a **separate** MySQL database and exercises the full protocol (session → challenge → solve → check/redeem → replay), terminal cleanup, the failure lock and body caps:
+The integration test starts a real server against a **separate** MySQL database and exercises the full protocol (challenge → solve → check/redeem → replay), terminal cleanup, the failure lock and body caps:
 
 ```sh
 BEPOW_TEST_MYSQL_URL=mysql://root:@127.0.0.1:3306/bepow_test bun test tests/integration.test.js

@@ -1,21 +1,15 @@
 import { config } from './config.js';
 import { sql } from './db.js';
-import { hmacHex, randomHex } from './crypto.js';
+import { randomHex } from './crypto.js';
 
 const SESSION_ID_RE = /^[a-f0-9]{32}$/;
 
-export function makeBoot(session, lockedUntil = null) {
-  const now = Date.now();
-  const payload = {
-    sid: session.id,
-    iat: Number(session.created_at),
-    exp: Number(session.expires_at),
-    now,
+export function makeBoot(lockedUntil = null) {
+  return {
+    now: Date.now(),
     assets: config.assets,
     lockedUntil: lockedUntil ? Number(lockedUntil) : null,
   };
-  const sig = hmacHex(config.hmacSecret, JSON.stringify(payload));
-  return { ...payload, sig };
 }
 
 export async function createSession(visitorKey, signals) {

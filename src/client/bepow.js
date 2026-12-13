@@ -2,7 +2,6 @@ import { ERROR_CODES, EVENTS, TICKET_FIELD_RE } from '../shared/protocol.js';
 import {
   ApiError,
   requestChallenge,
-  refreshSession,
   submitSolution,
 } from './api.js';
 import {
@@ -20,7 +19,6 @@ import { createView } from './view.js';
 
 const TAG = 'be-pow';
 const BOOT = globalThis.__BEPOW_BOOT__ || null;
-let bootSessionTaken = false;
 
 class BePowElement extends HTMLElement {
   static get observedAttributes() {
@@ -46,7 +44,6 @@ class BePowElement extends HTMLElement {
   #runId = 0;
   #timerId = null;
   #boot = null;
-  #ownsBootSession = false;
   #offset = 0;
   #sid = null;
   #sessionExp = null;
@@ -57,7 +54,6 @@ class BePowElement extends HTMLElement {
   #lockTotal = 0;
   #lockedReason = null;
   #needsSession = false;
-  #sessionRequest = null;
   #ticket = null;
   #ticketField = null;
   #state = STATE.IDLE;
@@ -73,8 +69,6 @@ class BePowElement extends HTMLElement {
     if (this.#initialized) return;
     this.#initialized = true;
     this.#boot = globalThis.__BEPOW_BOOT__ || BOOT;
-    this.#ownsBootSession = !bootSessionTaken;
-    bootSessionTaken = true;
     this.#name = (this.getAttribute('name') || '').trim();
 
     this.#i18n = createTranslator(resolveLocale(this));
@@ -201,6 +195,7 @@ class BePowElement extends HTMLElement {
     this.#setState(STATE.IDLE);
 
     if (wasSuccess) {
+      this.#sid = null;
       this.#needsSession = true;
       this.#sessionExp = null;
       this.#sessionTotal = 0;
@@ -271,7 +266,7 @@ class BePowElement extends HTMLElement {
     }
     this.#form = form;
 
-    if (!this.#boot || typeof this.#boot.sid !== 'string' || !this.#boot.sid) {
+    if (!this.#boot || !Number.isFinite(Number(this.#boot.now))) {
       this.#failConfig(
         ERROR_CODES.BOOT_MISSING,
         'error.bootMissing',
@@ -279,25 +274,18 @@ class BePowElement extends HTMLElement {
       return;
     }
 
-    this.#sid = this.#boot.sid;
+    this.#sid = null;
     this.#offset = Number(this.#boot.now) - Date.now();
-    this.#sessionExp = Number(this.#boot.exp);
-    this.#sessionTotal = Math.max(0, this.#sessionExp - this.#now());
+    this.#sessionExp = null;
+    this.#sessionTotal = 0;
     this.#lockUntil = this.#boot.lockedUntil ? Number(this.#boot.lockedUntil) : null;
     this.#lockTotal = this.#lockUntil ? Math.max(1, this.#lockUntil - this.#now()) : 0;
     this.#ticket = null;
     this.#tokenExp = null;
     this.#tokenTotal = 0;
     this.#attemptsLeft = null;
-    this.#needsSession = false;
+    this.#needsSession = true;
     this.#lockedReason = null;
-
-    if (!this.#ownsBootSession) {
-      this.#sid = null;
-      this.#needsSession = true;
-      // No session is created before the first click: the boot lifetime only
-      // drives the gauge, which must be live as soon as the component shows.
-    }
 
     this.#bindForm();
 
@@ -308,18 +296,12 @@ class BePowElement extends HTMLElement {
       return;
     }
 
-    if (this.#ownsBootSession && (!Number.isFinite(this.#sessionExp) || this.#sessionExp <= this.#now())) {
-      this.#enterLocked('expired', null, {
-        code: ERROR_CODES.SESSION_EXPIRED,
-      }, false);
-      return;
-    }
-
     this.#setState(STATE.IDLE);
     this.#view?.setChecked(false);
     this.#setStatus(null);
     this.#view?.showRefresh(false);
     this.#view?.setDisabled(false);
+    this.#view?.showFullBorder();
     this.#startTimer();
   }
 
@@ -527,41 +509,17 @@ class BePowElement extends HTMLElement {
     this.#abort = abort;
 
     try {
-      if (this.#needsSession || !this.#sid || !this.#sessionExp || this.#now() >= this.#sessionExp) {
-        await this.#ensureSession(abort.signal);
-        if (runId !== this.#runId) return;
-      }
-
       this.#setStatus('status.requesting');
-      let challenge;
-      try {
-        challenge = await requestChallenge(
-          this.#apiBase(),
-          this.#sid,
-          this.#name,
-          this.#signals.snapshot(),
-          { signal: abort.signal },
-        );
-      } catch (error) {
-        if (
-          error instanceof ApiError
-          && ['SESSION_CLAIMED', 'SESSION_SOLVED', 'SESSION_CLOSED', 'SESSION_UNKNOWN']
-            .includes(error.code)
-        ) {
-          await this.#acquireSession(abort.signal);
-          if (runId !== this.#runId) return;
-          challenge = await requestChallenge(
-            this.#apiBase(),
-            this.#sid,
-            this.#name,
-            this.#signals.snapshot(),
-            { signal: abort.signal },
-          );
-        } else {
-          throw error;
-        }
-      }
+      const challenge = await requestChallenge(
+        this.#apiBase(),
+        this.#sid,
+        this.#name,
+        this.#signals.snapshot(),
+        { signal: abort.signal },
+      );
       if (runId !== this.#runId) return;
+
+      if (challenge.session) this.#applySession(challenge.session);
 
       this.#attemptsLeft = typeof challenge.attempts_left === 'number'
         ? challenge.attempts_left
@@ -651,6 +609,9 @@ class BePowElement extends HTMLElement {
         || error.code === 'SESSION_CLAIMED'
         || error.code === 'SESSION_UNBOUND'
       ) {
+        this.#sid = null;
+        this.#sessionExp = null;
+        this.#sessionTotal = 0;
         this.#needsSession = true;
       }
 
@@ -747,39 +708,17 @@ class BePowElement extends HTMLElement {
     }
   }
 
-  async #acquireSession(signal) {
-    const response = await refreshSession(
-      this.#apiBase(),
-      this.#sid,
-      this.#signals.snapshot(),
-      { signal },
-    );
-    this.#boot = { ...(this.#boot || {}), ...response };
-    this.#sid = response.sid;
-    this.#offset = Number(response.now) - Date.now();
-    this.#sessionExp = Number(response.exp);
+  #applySession(session) {
+    if (!session || typeof session.sid !== 'string' || !session.sid) return;
+    this.#sid = session.sid;
+    this.#offset = Number(session.now) - Date.now();
+    this.#sessionExp = Number(session.exp);
     this.#sessionTotal = Math.max(1, this.#sessionExp - this.#now());
-    this.#lockUntil = response.lockedUntil ? Number(response.lockedUntil) : null;
     this.#needsSession = false;
-    this.#attemptsLeft = null;
-    this.#view?.showRefresh(false);
-    this.#view?.setRefreshEnabled(false);
     this.#startTimer();
-    return response;
   }
 
-  // Share one in-flight session request: a fast double interaction must not
-  // create two sessions for the same instance.
-  #ensureSession(signal) {
-    if (!this.#sessionRequest) {
-      this.#sessionRequest = this.#acquireSession(signal).finally(() => {
-        this.#sessionRequest = null;
-      });
-    }
-    return this.#sessionRequest;
-  }
-
-  #refresh = async () => {
+  #refresh = () => {
     if (
       this.#state === STATE.LOCKED
       && this.#lockedReason === 'attempts'
@@ -790,44 +729,34 @@ class BePowElement extends HTMLElement {
     }
 
     const restoreFocus = this.#view?.hasFocus() ?? false;
-    const runId = ++this.#runId;
-    this.#abort?.abort();
-    this.#abort = null;
-    this.#solver?.dispose();
-    this.#solver = null;
+    this.#cancel();
     this.#removeTicket();
     this.#ticket = null;
     this.#tokenExp = null;
     this.#tokenTotal = 0;
+    this.#sid = null;
+    this.#sessionExp = null;
+    this.#sessionTotal = 0;
+    this.#needsSession = true;
+    this.#attemptsLeft = null;
+    this.#lockedReason = null;
+    this.#lockUntil = null;
+    this.#lockTotal = 0;
+    this.#milestones.clear();
 
-    this.#setState(STATE.CHECKING);
-    this.#setStatus('status.newSession');
+    this.#setState(STATE.IDLE);
+    this.#view?.setChecked(false);
+    this.#setStatus(null);
+    this.#view?.showRefresh(false);
+    this.#view?.setRefreshEnabled(false);
+    this.#view?.showFullBorder();
+    this.#startTimer();
 
-    const abort = new AbortController();
-    this.#abort = abort;
-
-    try {
-      await this.#acquireSession(abort.signal);
-      if (runId !== this.#runId) return;
-      this.#setState(STATE.IDLE);
-      this.#view?.setChecked(false);
-      this.#setStatus(null);
-      this.#view?.showRefresh(false);
-      this.#lockedReason = null;
-      this.#lockUntil = null;
-      this.#lockTotal = 0;
-      if (
-        restoreFocus
-        && (document.activeElement === document.body || this.#view?.hasFocus())
-      ) {
-        this.#view?.focusRoot();
-      }
-    } catch (error) {
-      if (runId !== this.#runId) return;
-      if (isAbort(error)) return;
-      this.#handleError(error);
-    } finally {
-      if (this.#abort === abort) this.#abort = null;
+    if (
+      restoreFocus
+      && (document.activeElement === document.body || this.#view?.hasFocus())
+    ) {
+      this.#view?.focusRoot();
     }
   };
 

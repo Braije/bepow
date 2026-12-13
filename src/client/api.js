@@ -82,7 +82,3 @@ export function submitSolution(api, sid, challengeId, nonce, durationMs, options
     duration_ms: durationMs,
   }, options);
 }
-
-export function refreshSession(api, sid, signals, options) {
-  return postJSON(api, '/session', { sid, signals }, options);
-}

@@ -3,11 +3,12 @@ import { sql } from '../db.js';
 import { HttpError } from '../errors.js';
 import { json, readJsonObject } from '../http.js';
 import { NAME_RE } from '../../shared/protocol.js';
-import { getSession, bindSessionForm, updateSessionSignals, markSession } from '../session.js';
+import { createSession, getSession, bindSessionForm, updateSessionSignals, markSession } from '../session.js';
 import { resolveVisitor, ensureVisitor, getLock, lockVisitor } from '../visitor.js';
 import { randomHex } from '../crypto.js';
 import { enforceRateLimit } from '../limits.js';
 import { inc } from '../metrics.js';
+import { schedulePurge } from '../purge.js';
 
 function chooseDifficulty(signals) {
   let difficulty = config.difficulty;
@@ -27,21 +28,19 @@ export async function handleChallenge(request, server) {
     throw new HttpError(400, 'INVALID_FORM', 'Invalid form_id.');
   }
 
-  const session = await getSession(sid);
-  if (!session) throw new HttpError(404, 'SESSION_UNKNOWN', 'Session inconnue.');
-  enforceRateLimit('challenge', { visitorKey: session.visitor_key });
-
   const now = Date.now();
-  if (Number(session.expires_at) <= now) {
-    throw new HttpError(410, 'SESSION_EXPIRED', 'Session expired.');
-  }
-  if (session.status !== 'open') {
-    throw new HttpError(409, session.status === 'solved' ? 'SESSION_SOLVED' : 'SESSION_CLOSED', 'Session closed.');
+  let session = await getSession(sid);
+  if (session && (Number(session.expires_at) <= now || session.status !== 'open')) {
+    // An expired, solved or burned session cannot be reused. The visitor lock
+    // is checked below before a replacement session is created.
+    session = null;
   }
 
-  await ensureVisitor({ ...resolved, visitorKey: session.visitor_key });
+  const visitorKey = session ? session.visitor_key : resolved.visitorKey;
+  enforceRateLimit('challenge', { visitorKey });
+  await ensureVisitor({ ...resolved, visitorKey });
 
-  const lockedUntil = await getLock(session.visitor_key, resolved.fingerprintKey);
+  const lockedUntil = await getLock(visitorKey, resolved.fingerprintKey);
   if (lockedUntil) {
     throw new HttpError(423, 'LOCKED', 'Too many attempts. Try again later.', {
       retry_after: Math.max(1, Math.ceil((lockedUntil - Date.now()) / 1000)),
@@ -49,19 +48,30 @@ export async function handleChallenge(request, server) {
     });
   }
 
-  let fresh = session;
-  if (!session.form_id) {
-    fresh = await bindSessionForm(session.id, formId);
+  if (!session) {
+    session = await createSession(visitorKey, body.signals || null);
+    inc('sessions_created');
   }
-  if (!fresh) throw new HttpError(404, 'SESSION_UNKNOWN', 'Session inconnue.');
+
+  let fresh = session;
+  if (!fresh.form_id) {
+    fresh = await bindSessionForm(fresh.id, formId);
+  }
+  if (!fresh) throw new HttpError(404, 'SESSION_UNKNOWN', 'Unknown session.');
+
   if (fresh.form_id !== formId) {
-    throw new HttpError(409, 'SESSION_CLAIMED', 'Session already bound to another form.');
+    // The session is already bound to another form. Give this form its own
+    // session instead of forcing the client to make a separate call.
+    fresh = await createSession(visitorKey, body.signals || null);
+    inc('sessions_created');
+    fresh = await bindSessionForm(fresh.id, formId);
+    if (!fresh) throw new HttpError(404, 'SESSION_UNKNOWN', 'Unknown session.');
   }
 
   const attempts = Number(fresh.attempts);
   if (attempts >= config.maxAttempts) {
-    await markSession(session.id, 'burned');
-    const until = await lockVisitor(session.visitor_key, resolved.fingerprintKey);
+    await markSession(fresh.id, 'burned');
+    const until = await lockVisitor(visitorKey, resolved.fingerprintKey);
     inc('locks');
     throw new HttpError(423, 'LOCKED', 'Too many attempts. Try again later.', {
       retry_after: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
@@ -70,18 +80,20 @@ export async function handleChallenge(request, server) {
     });
   }
 
-  await updateSessionSignals(session.id, body.signals || null);
+  await updateSessionSignals(fresh.id, body.signals || null);
 
   const challengeId = randomHex(16);
   const challenge = randomHex(32);
   const difficulty = chooseDifficulty(body.signals);
-  const expiresAt = Math.min(now + config.challengeTtlMs, Number(session.expires_at));
+  const expiresAt = Math.min(now + config.challengeTtlMs, Number(fresh.expires_at));
 
   await sql`INSERT INTO bepow_challenges (id, session_id, challenge, difficulty, expires_at, consumed_at, solver_token)
-            VALUES (${challengeId}, ${session.id}, ${challenge}, ${difficulty}, ${expiresAt}, NULL, NULL)`;
+            VALUES (${challengeId}, ${fresh.id}, ${challenge}, ${difficulty}, ${expiresAt}, NULL, NULL)`;
 
   inc('challenges_issued');
+  schedulePurge();
 
+  const headers = resolved.setCookie ? { 'set-cookie': resolved.setCookie } : {};
   return json({
     challenge_id: challengeId,
     challenge,
@@ -89,5 +101,11 @@ export async function handleChallenge(request, server) {
     difficulty,
     expires_in: Math.max(1, Math.ceil((expiresAt - now) / 1000)),
     attempts_left: Math.max(0, config.maxAttempts - attempts),
-  });
+    session: {
+      sid: fresh.id,
+      iat: Number(fresh.created_at),
+      exp: Number(fresh.expires_at),
+      now,
+    },
+  }, 200, headers);
 }

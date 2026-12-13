@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
 import { resolveVisitor, ensureVisitor, getLock } from '../visitor.js';
-import { createSession, makeBoot } from '../session.js';
+import { makeBoot } from '../session.js';
 import { getCatalog, normalizeLocale } from '../i18n.js';
 import { enforceRateLimit } from '../limits.js';
 import { inc } from '../metrics.js';
@@ -30,11 +30,9 @@ export async function handleScript(request, server) {
   enforceRateLimit('script', { visitorKey: visitor.visitorKey, ipHash: visitor.ipHash });
   await ensureVisitor(visitor);
   const lockedUntil = await getLock(visitor.visitorKey, visitor.fingerprintKey);
-  const session = await createSession(visitor.visitorKey, null);
   inc('scripts_served');
-  inc('sessions_created');
   schedulePurge();
-  const boot = makeBoot(session, lockedUntil);
+  const boot = makeBoot(lockedUntil);
 
   // ``?lang=xx`` forces a single catalog: no detection, no fallback, no
   // runtime fetch. Without it, the core detects the locale and fetches the
