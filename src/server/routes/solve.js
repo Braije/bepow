@@ -7,6 +7,8 @@ import {
   incrementAttempts,
   markSession,
   consumeChallenge,
+  deleteChallenge,
+  deleteSession,
 } from '../session.js';
 import { getLock, lockVisitor, resolveVisitor } from '../visitor.js';
 import { issueTicket } from '../ticket.js';
@@ -69,6 +71,7 @@ export async function handleSolve(request, server) {
 
   if (challenge.consumed_at != null || Number(challenge.expires_at) <= now) {
     await consumeChallenge(challengeId);
+    await deleteChallenge(challengeId);
     const attempts = await incrementAttempts(sid);
     const code = challenge.consumed_at != null ? 'CHALLENGE_CONSUMED' : 'CHALLENGE_EXPIRED';
     return failSolve(session, visitor.fingerprintKey, attempts, code, 'Challenge expired or already used.');
@@ -79,6 +82,7 @@ export async function handleSolve(request, server) {
 
   if (!digest.startsWith(requiredPrefix)) {
     await consumeChallenge(challengeId);
+    await deleteChallenge(challengeId);
     const attempts = await incrementAttempts(sid);
     return failSolve(session, visitor.fingerprintKey, attempts, 'SOLVE_INVALID', 'Invalid proof of work.');
   }
@@ -100,6 +104,8 @@ export async function handleSolve(request, server) {
                     NULL, NULL, ${ticket.expiresAt}, NULL, ${ticket.payload.iat})`;
 
   await markSession(sid, 'solved');
+  await deleteChallenge(challengeId);
+  await deleteSession(sid);
 
   return json({
     field: {

@@ -21,6 +21,7 @@ export const config = Object.freeze({
     api: '/rest/bepow',
     worker: '/static/pow-worker.js',
     css: '/static/bepow.css',
+    i18n: '/rest/bepow/i18n',
   }),
 });
 

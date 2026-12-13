@@ -14,7 +14,7 @@ function appendLog(type, detail) {
   }
 }
 
-for (const name of ['be:pow:success', 'be:pow:error', 'be:pow:submitted']) {
+for (const name of ['be:pow:success', 'be:pow:error']) {
   document.addEventListener(name, (event) => {
     appendLog(name, event.detail);
   });
@@ -187,23 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const banner = document.getElementById('demo-banner');
   if (banner && params.get('ok') === '1') {
     banner.hidden = false;
-    banner.textContent = 'Mode A: form validated, token consumed and stored in the database.';
+    banner.textContent = 'Form validated and token consumed.';
     window.history.replaceState(null, '', '/demo');
   }
-
-  document.querySelectorAll('[data-validate]').forEach((button) => {
-    button.addEventListener('click', async () => {
-      const form = document.getElementById(button.dataset.validate);
-      const pow = form?.querySelector('be-pow');
-      if (!pow) {
-        appendLog('be:pow:validate', { code: 'NO_COMPONENT' });
-        return;
-      }
-      const result = await pow.validate();
-      appendLog('be:pow:validate', {
-        code: result.ok ? 'VALID' : result.code,
-        formId: pow.formId,
-      });
-    });
-  });
 });

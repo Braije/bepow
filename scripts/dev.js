@@ -9,6 +9,7 @@ let server = null;
 let timer = null;
 let queued = null;
 let draining = false;
+let cssTimer = null;
 
 const log = (message) => console.log(`[dev] ${message}`);
 
@@ -83,6 +84,28 @@ function schedule(rebuild) {
   }, DEBOUNCE_MS);
 }
 
+async function buildCss() {
+  const proc = Bun.spawn([BUN, 'run', 'build:css'], {
+    cwd: ROOT,
+    stdin: 'ignore',
+    stdout: 'inherit',
+    stderr: 'inherit',
+  });
+  const code = await proc.exited;
+  if (code !== 0) {
+    console.error('[dev] CSS build failed');
+    return;
+  }
+  log('CSS rebuilt; refresh the browser');
+}
+
+function scheduleCss() {
+  clearTimeout(cssTimer);
+  cssTimer = setTimeout(() => {
+    void buildCss();
+  }, DEBOUNCE_MS);
+}
+
 function watchPath(path, handler) {
   try {
     watch(join(ROOT, path), { recursive: true }, (event, filename) => {
@@ -107,6 +130,11 @@ function watchAll() {
   }
 
   watchPath('public', (file) => {
+    if (file.endsWith('bepow.css')) {
+      log(`css change: public/${file}`);
+      scheduleCss();
+      return;
+    }
     log(`static change: public/${file} (refresh the browser)`);
   });
 }

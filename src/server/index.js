@@ -7,8 +7,8 @@ import { handleChallenge } from './routes/challenge.js';
 import { handleSolve } from './routes/solve.js';
 import { handleCheck } from './routes/check.js';
 import { handleRedeem } from './routes/redeem.js';
-import { handleSubmit } from './routes/submit.js';
 import { handleDemoSubmit } from './routes/demo.js';
+import { handleLocale } from './routes/i18n.js';
 
 const ROOT = new URL('../../', import.meta.url);
 
@@ -48,7 +48,7 @@ async function handle(request, server) {
   }
 
   if (method === 'GET' && pathname === '/static/bepow.css') {
-    return serveFile('public/bepow.css', 'text/css; charset=utf-8');
+    return serveFile('dist/bepow.css', 'text/css; charset=utf-8');
   }
   if (method === 'GET' && pathname === '/static/demo.css') {
     return serveFile('public/demo.css', 'text/css; charset=utf-8');
@@ -62,6 +62,10 @@ async function handle(request, server) {
 
   if (method === 'GET' && pathname === '/rest/bepow/bepow.js') {
     return handleScript(request, server);
+  }
+  const localeMatch = /^\/rest\/bepow\/i18n\/([a-z]{2})\.json$/.exec(pathname);
+  if (method === 'GET' && localeMatch) {
+    return handleLocale(request, localeMatch[1]);
   }
   if (method === 'POST' && pathname === '/rest/bepow/session') {
     return handleSession(request, server);
@@ -77,9 +81,6 @@ async function handle(request, server) {
   }
   if (method === 'POST' && pathname === '/rest/bepow/redeem') {
     return handleRedeem(request, server);
-  }
-  if (method === 'POST' && pathname === '/rest/bepow') {
-    return handleSubmit(request, server);
   }
   if (method === 'POST' && pathname === '/demo/submit') {
     return handleDemoSubmit(request, server);
@@ -97,6 +98,11 @@ async function main() {
   } catch (error) {
     console.error('[bepow] dist/bepow.js is missing. Run: bun run build');
     console.error(`[bepow] ${error.message}`);
+    process.exit(1);
+  }
+
+  if (!(await Bun.file(new URL('dist/bepow.css', ROOT)).exists())) {
+    console.error('[bepow] dist/bepow.css is missing. Run: bun run build');
     process.exit(1);
   }
 

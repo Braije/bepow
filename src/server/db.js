@@ -12,16 +12,6 @@ export function numberOrNull(value) {
   return Number.isFinite(number) ? number : null;
 }
 
-export function parseJson(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== 'string') return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
 export async function closeDb() {
   await sql.close();
 }

@@ -6,7 +6,6 @@ export const TICKET_FIELD_RE = /^bepow_[a-z0-9]{6,32}$/;
 export const EVENTS = Object.freeze({
   SUCCESS: 'be:pow:success',
   ERROR: 'be:pow:error',
-  SUBMITTED: 'be:pow:submitted',
 });
 
 export const ERROR_CODES = Object.freeze({
@@ -20,9 +19,5 @@ export const ERROR_CODES = Object.freeze({
   SESSION_EXPIRED: 'SESSION_EXPIRED',
   TOKEN_EXPIRED: 'TOKEN_EXPIRED',
   LOCKED: 'LOCKED',
-  NO_TICKET: 'NO_TICKET',
-  SUBMIT_FAILED: 'SUBMIT_FAILED',
-  NOT_READY: 'NOT_READY',
-  VALIDATION_FAILED: 'VALIDATION_FAILED',
   WORKER_ERROR: 'WORKER_ERROR',
 });

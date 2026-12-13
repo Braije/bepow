@@ -1,7 +1,6 @@
 import { HttpError } from '../errors.js';
-import { storeSubmission } from '../forms.js';
 import { HTML_CSP } from '../http.js';
-import { parseSubmission, payloadObject } from '../payload.js';
+import { parseSubmission } from '../payload.js';
 import { redeemTicket } from '../ticket.js';
 
 function escapeHtml(value) {
@@ -41,8 +40,7 @@ function errorPage(message) {
 export async function handleDemoSubmit(request) {
   try {
     const parsed = await parseSubmission(request);
-    const { payload } = await redeemTicket(parsed.ticket, parsed.payloadHash);
-    await storeSubmission(payload.fid, payloadObject(parsed.entries));
+    await redeemTicket(parsed.ticket, parsed.payloadHash);
     return new Response(null, {
       status: 303,
       headers: { location: '/demo?ok=1' },

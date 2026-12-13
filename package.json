@@ -6,7 +6,9 @@
   "type": "module",
   "description": "Proof-of-work captcha web component - POC (Bun + vanilla JS + MySQL)",
   "scripts": {
-    "build": "bun build src/client/bepow.js --outfile dist/bepow.js --target browser --format iife --minify && bun build src/worker/pow-worker.js --outfile dist/pow-worker.js --target browser --format iife --minify",
+    "build": "bun run build:js && bun run build:css",
+    "build:js": "bun build src/client/bepow.js --outfile dist/bepow.js --target browser --format iife --minify && bun build src/worker/pow-worker.js --outfile dist/pow-worker.js --target browser --format iife --minify",
+    "build:css": "bun build public/bepow.css --outfile dist/bepow.css --minify",
     "dev": "bun scripts/dev.js",
     "start": "bun run build && bun src/server/index.js",
     "migrate": "bun scripts/migrate.js"

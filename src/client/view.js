@@ -159,10 +159,6 @@ export function createView(host, { label, strings }) {
       refresh.disabled = !enabled;
     },
 
-    setSubmitting(submitting) {
-      root.dataset.submitting = submitting ? 'true' : 'false';
-    },
-
     focusCheckbox() {
       checkbox.focus();
     },

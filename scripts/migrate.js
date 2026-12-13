@@ -1,20 +1,25 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const url = process.env.BEPOW_MYSQL_URL || 'mysql://root:@127.0.0.1:3306/bepow';
 const sql = new Bun.SQL(url);
-const file = new URL('../migrations/001_init.sql', import.meta.url);
-const source = readFileSync(file, 'utf8');
-
-const statements = source
-  .split(/;\s*(?:\r?\n|$)/)
-  .map((statement) => statement.trim())
-  .filter(Boolean);
+const dir = new URL('../migrations/', import.meta.url);
+const files = readdirSync(dir)
+  .filter((file) => file.endsWith('.sql'))
+  .sort();
 
 try {
-  for (const statement of statements) {
-    const label = statement.replace(/\s+/g, ' ').slice(0, 80);
-    console.log(`> ${label}...`);
-    await sql.unsafe(statement);
+  for (const file of files) {
+    const source = readFileSync(new URL(file, dir), 'utf8');
+    const statements = source
+      .split(/;\s*(?:\r?\n|$)/)
+      .map((statement) => statement.trim())
+      .filter(Boolean);
+
+    for (const statement of statements) {
+      const label = statement.replace(/\s+/g, ' ').slice(0, 80);
+      console.log(`> [${file}] ${label}...`);
+      await sql.unsafe(statement);
+    }
   }
   console.log('Migration OK.');
 } catch (error) {

@@ -1,13 +1,12 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>be-pow — POC demo</title>
-        <link rel="stylesheet" href="/static/bepow.css" data-bepow-css />
         <link rel="stylesheet" href="/static/demo.css" />
-        <script src="/rest/bepow/bepow.js" defer></script>
         <script src="/static/demo.js" defer></script>
+        <script src="/rest/bepow/bepow.js" defer></script>
     </head>
     <body class="demo-page">
         <main class="demo-shell">
@@ -16,7 +15,7 @@
             <div class="demo-grid">
                 <form id="form-a" method="post" action="/demo/submit">
                     <fieldset>
-                        <legend>A - developer responsability</legend>
+                        <legend>First tickekt form</legend>
                         <input
                             name="name"
                             autocomplete="name"
@@ -27,18 +26,15 @@
                         <p>
                             <button type="submit">Submit (native)</button>
                             <button type="reset">Reset</button>
-                            <button type="button" data-validate="form-a">
-                                Verify with check()
-                            </button>
                         </p>
                     </fieldset>
 
-                    <be-pow name="contact_a" mode="ticket"></be-pow>
+                    <be-pow name="contact_a"></be-pow>
                 </form>
 
-                <form id="form-b" method="post" action="/rest/bepow">
+                <form id="form-b" method="post" action="/demo/submit">
                     <fieldset>
-                        <legend>B - auto</legend>
+                        <legend>Second ticket form</legend>
                         <input
                             name="name"
                             autocomplete="name"
@@ -47,19 +43,18 @@
                             placeholder="Toto..."
                         />
                         <p>
-                            <button type="submit">Submit (auto)</button>
+                            <button type="submit">Submit (native)</button>
                             <button type="reset">Reset</button>
                         </p>
                     </fieldset>
 
-                    <be-pow name="contact_b" mode="auto"></be-pow>
+                    <be-pow name="contact_b"></be-pow>
                 </form>
             </div>
 
             <p>
                 <b>EVENTS</b>: <code>be:pow:success</code>
                 <code>be:pow:error</code>
-                <code>be:pow:submitted</code>
             </p>
             <ol id="event-log" class="demo-log" aria-live="polite"></ol>
 

@@ -5,7 +5,6 @@ import { json, readJson } from '../http.js';
 import { NAME_RE } from '../../shared/protocol.js';
 import { getSession, bindSessionForm, updateSessionSignals, markSession } from '../session.js';
 import { resolveVisitor, ensureVisitor, getLock, lockVisitor } from '../visitor.js';
-import { getForm } from '../forms.js';
 import { randomHex } from '../crypto.js';
 
 function chooseDifficulty(signals) {
@@ -44,9 +43,6 @@ export async function handleChallenge(request, server) {
       locked_until: lockedUntil,
     });
   }
-
-  const form = await getForm(formId);
-  if (!form) throw new HttpError(400, 'INVALID_FORM', 'Unknown form.');
 
   let fresh = session;
   if (!session.form_id) {

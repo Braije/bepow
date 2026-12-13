@@ -1,19 +1,6 @@
 -- be-pow POC schema (MySQL 8+)
 -- Epoch milliseconds are stored as BIGINT for simple JS interop.
 
-CREATE TABLE IF NOT EXISTS bepow_forms (
-  form_id VARCHAR(64) NOT NULL,
-  strategy ENUM('store', 'forward') NOT NULL DEFAULT 'store',
-  target_url VARCHAR(500) NULL,
-  forward_headers JSON NULL,
-  respond_with ENUM('json', 'redirect', 'passthrough') NOT NULL DEFAULT 'json',
-  success_url VARCHAR(500) NULL,
-  options JSON NULL,
-  created_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL,
-  PRIMARY KEY (form_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS bepow_sessions (
   id CHAR(32) NOT NULL,
   form_id VARCHAR(64) NULL,
@@ -67,18 +54,3 @@ CREATE TABLE IF NOT EXISTS bepow_visitors (
   KEY idx_visitors_fingerprint (fingerprint_key),
   KEY idx_visitors_lock (lock_until)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS bepow_submissions (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  created_at BIGINT NOT NULL,
-  form_id VARCHAR(64) NOT NULL,
-  payload JSON NOT NULL,
-  PRIMARY KEY (id),
-  KEY idx_submissions_form (form_id, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-INSERT INTO bepow_forms (form_id, strategy, respond_with, success_url, created_at, updated_at)
-VALUES
-  ('contact_a', 'store', 'json', NULL, UNIX_TIMESTAMP() * 1000, UNIX_TIMESTAMP() * 1000),
-  ('contact_b', 'store', 'json', NULL, UNIX_TIMESTAMP() * 1000, UNIX_TIMESTAMP() * 1000)
-ON DUPLICATE KEY UPDATE updated_at = VALUES(updated_at);

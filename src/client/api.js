@@ -86,18 +86,3 @@ export function submitSolution(api, sid, challengeId, nonce, durationMs, options
 export function refreshSession(api, sid, signals, options) {
   return postJSON(api, '/session', { sid, signals }, options);
 }
-
-export function checkTicket(api, ticket, formId, payloadHash, options) {
-  return postJSON(api, '/check', {
-    ticket,
-    form_id: formId,
-    payload_hash: payloadHash || null,
-  }, options);
-}
-
-export function redeemTicket(api, ticket, payloadHash, options) {
-  return postJSON(api, '/redeem', {
-    ticket,
-    payload_hash: payloadHash || null,
-  }, options);
-}

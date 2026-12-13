@@ -1,46 +1,49 @@
-import bg from './i18n/bg.json';
-import hr from './i18n/hr.json';
-import cs from './i18n/cs.json';
-import da from './i18n/da.json';
-import nl from './i18n/nl.json';
-import en from './i18n/en.json';
-import et from './i18n/et.json';
-import fi from './i18n/fi.json';
-import fr from './i18n/fr.json';
-import de from './i18n/de.json';
-import el from './i18n/el.json';
-import hu from './i18n/hu.json';
-import ga from './i18n/ga.json';
-import it from './i18n/it.json';
-import lv from './i18n/lv.json';
-import lt from './i18n/lt.json';
-import mt from './i18n/mt.json';
-import pl from './i18n/pl.json';
-import pt from './i18n/pt.json';
-import ro from './i18n/ro.json';
-import sk from './i18n/sk.json';
-import sl from './i18n/sl.json';
-import es from './i18n/es.json';
-import sv from './i18n/sv.json';
+import en from '../shared/i18n/en.json';
 
-// European Union official languages. Catalogs are bundled at build time: no
-// runtime request and no separately served JSON file.
-const CATALOGS = Object.freeze({
-  bg, hr, cs, da, nl, en, et, fi, fr, de, el, hu, ga, it, lv, lt, mt, pl, pt, ro, sk, sl, es, sv,
-});
+const BOOT = globalThis.__BEPOW_BOOT__ || null;
+const INJECTED = globalThis.__BEPOW_I18N__ || null;
+
+const CATALOGS = { en };
+let forcedLocale = null;
+
+if (INJECTED && INJECTED.forced === true) {
+  forcedLocale = typeof INJECTED.locale === 'string' ? INJECTED.locale : 'en';
+  if (INJECTED.catalog && typeof INJECTED.catalog === 'object') {
+    CATALOGS[forcedLocale] = INJECTED.catalog;
+  }
+}
 
 export const DEFAULT_LOCALE = 'en';
-export const SUPPORTED_LOCALES = Object.freeze(Object.keys(CATALOGS));
+
+// EU27 official languages. The codes stay in the core (a few bytes) so an
+// unsupported browser language never triggers a pointless fetch.
+const SUPPORTED = new Set([
+  'bg', 'hr', 'cs', 'da', 'nl', 'en', 'et', 'fi', 'fr', 'de', 'el', 'hu',
+  'ga', 'it', 'lv', 'lt', 'mt', 'pl', 'pt', 'ro', 'sk', 'sl', 'es', 'sv',
+]);
 
 const PLACEHOLDER = /\{(\w+)\}/g;
+const pending = new Map();
 
 function baseTag(tag) {
   return String(tag || '').trim().toLowerCase().replace(/_/g, '-').split('-')[0];
 }
 
+function catalogUrl(locale) {
+  const base = BOOT?.assets?.i18n || '/rest/bepow/i18n';
+  return `${String(base).replace(/\/+$/, '')}/${locale}.json`;
+}
+
+export function hasCatalog(locale) {
+  return Boolean(CATALOGS[locale]);
+}
+
 // Resolution order: lang on the element, then <html lang>, then the browser
-// preferences, then English.
+// preferences, then English. A forced locale (?lang=xx) wins over everything
+// and disables detection.
 export function resolveLocale(element) {
+  if (forcedLocale) return forcedLocale;
+
   const tags = [];
   const own = element?.getAttribute?.('lang');
   if (own) tags.push(own);
@@ -54,7 +57,7 @@ export function resolveLocale(element) {
 
   for (const tag of tags) {
     const base = baseTag(tag);
-    if (CATALOGS[base]) return base;
+    if (SUPPORTED.has(base)) return base;
   }
   return DEFAULT_LOCALE;
 }
@@ -107,4 +110,24 @@ export function createTranslator(locale) {
       return numbers.format(value);
     },
   };
+}
+
+// Loads one catalog on demand and shares the request between instances. A
+// failure falls back to English without surfacing an error.
+export function loadTranslator(locale) {
+  if (CATALOGS[locale]) return Promise.resolve(createTranslator(locale));
+  if (!SUPPORTED.has(locale)) return Promise.resolve(createTranslator(DEFAULT_LOCALE));
+
+  if (!pending.has(locale)) {
+    const request = fetch(catalogUrl(locale), { credentials: 'same-origin' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((catalog) => {
+        if (catalog && typeof catalog === 'object') CATALOGS[locale] = catalog;
+        return createTranslator(locale);
+      })
+      .catch(() => createTranslator(DEFAULT_LOCALE));
+    pending.set(locale, request);
+  }
+
+  return pending.get(locale);
 }

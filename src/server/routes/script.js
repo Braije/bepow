@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
 import { resolveVisitor, ensureVisitor, getLock } from '../visitor.js';
 import { createSession, makeBoot } from '../session.js';
+import { getCatalog, normalizeLocale } from '../i18n.js';
 
 let coreSource = null;
 
@@ -27,7 +28,22 @@ export async function handleScript(request, server) {
   const lockedUntil = await getLock(visitor.visitorKey, visitor.fingerprintKey);
   const session = await createSession(visitor.visitorKey, null);
   const boot = makeBoot(session, lockedUntil);
-  const body = `globalThis.__BEPOW_BOOT__ = ${JSON.stringify(boot)};\n${coreSource}\n`;
+
+  // ``?lang=xx`` forces a single catalog: no detection, no fallback, no
+  // runtime fetch. Without it, the core detects the locale and fetches the
+  // missing catalog on demand.
+  const requested = new URL(request.url).searchParams.get('lang');
+  let i18nScript = '';
+  if (requested !== null) {
+    const locale = normalizeLocale(requested) || 'en';
+    const catalog = locale === 'en' ? null : getCatalog(locale);
+    const payload = catalog
+      ? { forced: true, locale, catalog }
+      : { forced: true, locale };
+    i18nScript = `globalThis.__BEPOW_I18N__ = ${JSON.stringify(payload)};\n`;
+  }
+
+  const body = `globalThis.__BEPOW_BOOT__ = ${JSON.stringify(boot)};\n${i18nScript}${coreSource}\n`;
 
   const headers = {
     'content-type': 'application/javascript; charset=utf-8',

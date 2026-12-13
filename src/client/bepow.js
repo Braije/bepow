@@ -1,8 +1,6 @@
 import { ERROR_CODES, EVENTS, TICKET_FIELD_RE } from '../shared/protocol.js';
 import {
   ApiError,
-  checkTicket,
-  redeemTicket,
   requestChallenge,
   refreshSession,
   submitSolution,
@@ -13,10 +11,9 @@ import {
   DEFAULT_WORKER,
   SOLVE_TIMEOUT_MS,
   STATE,
-  SUBMIT_TIMEOUT_MS,
 } from './constants.js';
 import { SignalCollector } from './signals.js';
-import { createTranslator, resolveLocale } from './i18n.js';
+import { createTranslator, hasCatalog, loadTranslator, resolveLocale } from './i18n.js';
 import { createSolver, SolverError } from './solver.js';
 import { findForm, validateName } from './validation.js';
 import { createView } from './view.js';
@@ -27,7 +24,7 @@ let bootSessionTaken = false;
 
 class BePowElement extends HTMLElement {
   static get observedAttributes() {
-    return ['name', 'mode', 'label', 'lang'];
+    return ['name', 'label', 'lang'];
   }
 
   #view = null;
@@ -42,6 +39,7 @@ class BePowElement extends HTMLElement {
   #progressKey = null;
   #progressParams = {};
   #signals = new SignalCollector();
+  #localeRun = 0;
   #solver = null;
   #form = null;
   #abort = null;
@@ -64,9 +62,9 @@ class BePowElement extends HTMLElement {
   #ticketField = null;
   #state = STATE.IDLE;
   #initialized = false;
-  #mode = 'ticket';
+  #initRun = 0;
+  #ready = false;
   #name = '';
-  #submitting = false;
   #attemptsLeft = null;
   #milestoneKey = '';
   #milestones = new Set();
@@ -78,20 +76,49 @@ class BePowElement extends HTMLElement {
     this.#ownsBootSession = !bootSessionTaken;
     bootSessionTaken = true;
     this.#name = (this.getAttribute('name') || '').trim();
-    this.#mode = (this.getAttribute('mode') || 'ticket').trim().toLowerCase();
-    if (this.#mode !== 'auto') this.#mode = 'ticket';
 
     this.#i18n = createTranslator(resolveLocale(this));
+    this.#form = findForm(this);
+    this.#bindForm();
+
+    this.#signals.start();
+    void this.#initialize(++this.#initRun);
+  }
+
+  #initialize = async (run) => {
+    const translator = await loadTranslator(resolveLocale(this));
+    if (!this.#initialized || run !== this.#initRun) return;
+    this.#i18n = translator;
+    await this.#ensureStyles();
+    if (!this.#initialized || run !== this.#initRun) return;
+    this.#mount();
+  };
+
+  #ensureStyles() {
+    if (!document.head) return Promise.resolve();
+    const existing = document.querySelector('link[data-bepow-css]');
+    if (existing) return waitForStylesheet(existing);
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = this.#boot?.assets?.css || DEFAULT_CSS;
+    link.setAttribute('data-bepow-css', '');
+    const ready = waitForStylesheet(link);
+    document.head.appendChild(link);
+    return ready;
+  }
+
+  #mount() {
+    if (this.#view) return;
+    this.#i18n = this.#i18n || createTranslator(resolveLocale(this));
     this.#view = createView(this, {
       label: this.getAttribute('label') || this.#t('ui.prompt'),
       strings: this.#viewStrings(),
     });
     this.#view.onChange = this.#onChange;
     this.#view.onRefresh = this.#refresh;
-
-    this.#signals.start();
-    this.#injectStyles();
+    this.#ready = true;
     this.#validate();
+    void this.#ensureLocale();
   }
 
   disconnectedCallback() {
@@ -111,6 +138,8 @@ class BePowElement extends HTMLElement {
     this.#view = null;
     this.#form = null;
     this.#initialized = false;
+    this.#ready = false;
+    this.#initRun += 1;
   }
 
   attributeChangedCallback(name) {
@@ -120,19 +149,11 @@ class BePowElement extends HTMLElement {
       return;
     }
     if (name === 'lang') {
-      this.#i18n = createTranslator(resolveLocale(this));
-      this.#view?.setStrings(this.#viewStrings());
-      this.#view?.setLabel(this.getAttribute('label') || this.#t('ui.prompt'));
-      this.#repaint();
-      return;
-    }
-    if (name === 'mode') {
-      this.#mode = (this.getAttribute('mode') || 'ticket').trim().toLowerCase();
-      if (this.#mode !== 'auto') this.#mode = 'ticket';
-      this.#bindForm();
+      void this.#ensureLocale();
       return;
     }
     if (name === 'name') {
+      if (!this.#ready) return;
       if (this.#state === STATE.LOCKED || this.#state === STATE.INVALID) return;
       this.reset();
       this.#validate();
@@ -190,36 +211,6 @@ class BePowElement extends HTMLElement {
     }
   }
 
-  async validate(options = {}) {
-    if (!this.#ticket) return { ok: false, code: ERROR_CODES.NO_TICKET };
-    try {
-      if (options.consume) {
-        const response = await redeemTicket(
-          this.#apiBase(),
-          this.#ticket,
-          options.payloadHash || null,
-        );
-        this.#removeTicket();
-        this.#ticket = null;
-        this.#needsSession = true;
-        return { ok: true, formId: this.#name, ...response };
-      }
-      const response = await checkTicket(
-        this.#apiBase(),
-        this.#ticket,
-        this.#name,
-        options.payloadHash || null,
-      );
-      return { ok: true, formId: this.#name, ...response };
-    } catch (error) {
-      if (error instanceof ApiError) {
-        return { ok: false, code: error.code, message: error.message, data: error.data };
-      }
-      if (isAbort(error)) return { ok: false, code: 'ABORTED' };
-      return { ok: false, code: ERROR_CODES.VALIDATION_FAILED, message: 'Validation failed.' };
-    }
-  }
-
   #now() {
     return Date.now() + this.#offset;
   }
@@ -257,16 +248,6 @@ class BePowElement extends HTMLElement {
       retryAfter,
       lockedUntil: this.#lockUntil,
     });
-  }
-
-  #injectStyles() {
-    if (!document.head) return;
-    if (document.querySelector('link[data-bepow-css]')) return;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = this.#boot?.assets?.css || DEFAULT_CSS;
-    link.setAttribute('data-bepow-css', '');
-    document.head.appendChild(link);
   }
 
   #validate() {
@@ -313,9 +294,9 @@ class BePowElement extends HTMLElement {
 
     if (!this.#ownsBootSession) {
       this.#sid = null;
-      this.#sessionExp = null;
-      this.#sessionTotal = 0;
       this.#needsSession = true;
+      // No session is created before the first click: the boot lifetime only
+      // drives the gauge, which must be live as soon as the component shows.
     }
 
     this.#bindForm();
@@ -340,10 +321,6 @@ class BePowElement extends HTMLElement {
     this.#view?.showRefresh(false);
     this.#view?.setDisabled(false);
     this.#startTimer();
-
-    // Secondary instances own no boot session: acquire one right away so the
-    // lifetime gauge is live from the start instead of waiting for a click.
-    if (!this.#ownsBootSession) void this.#loadSession();
   }
 
   #failConfig(code, key) {
@@ -376,6 +353,20 @@ class BePowElement extends HTMLElement {
       refreshAria: this.#t('ui.refreshAria'),
     };
   }
+
+  #ensureLocale = async () => {
+    if (!this.#i18n || !this.#view) return;
+    const run = ++this.#localeRun;
+    const target = resolveLocale(this);
+    if (this.#i18n.locale === target && hasCatalog(target)) return;
+    const translator = await loadTranslator(target);
+    if (run !== this.#localeRun || !this.#view) return;
+    if (this.#i18n.locale === translator.locale && hasCatalog(translator.locale)) return;
+    this.#i18n = translator;
+    this.#view.setStrings(this.#viewStrings());
+    this.#view.setLabel(this.getAttribute('label') || this.#t('ui.prompt'));
+    this.#repaint();
+  };
 
   #t(key, params = {}) {
     const values = { ...params };
@@ -510,29 +501,17 @@ class BePowElement extends HTMLElement {
   };
 
   #onSubmit = (event) => {
+    if (!this.#ready) {
+      // The component is still waiting for its dictionary and stylesheet:
+      // block the submission silently instead of sending it without a token.
+      event.preventDefault();
+      return;
+    }
     if (this.#state === STATE.CHECKING) {
       // The proof of work owns the interaction: a submit during the run is
-      // ignored, in ticket and auto modes alike.
+      // ignored.
       event.preventDefault();
-      return;
     }
-    if (this.#mode !== 'auto') return;
-    if (this.#submitting) {
-      event.preventDefault();
-      return;
-    }
-    if (this.#state !== STATE.SUCCESS || !this.#ticket) {
-      event.preventDefault();
-      this.#setError('error.notReady');
-      this.#emitError(
-        ERROR_CODES.NOT_READY,
-        this.#errorText(),
-        null,
-      );
-      return;
-    }
-    event.preventDefault();
-    void this.#submitAuto();
   };
 
   #run = async () => {
@@ -789,8 +768,8 @@ class BePowElement extends HTMLElement {
     return response;
   }
 
-  // Share one in-flight session request: the load-time acquisition and a fast
-  // first click must not create two sessions for the same instance.
+  // Share one in-flight session request: a fast double interaction must not
+  // create two sessions for the same instance.
   #ensureSession(signal) {
     if (!this.#sessionRequest) {
       this.#sessionRequest = this.#acquireSession(signal).finally(() => {
@@ -799,24 +778,6 @@ class BePowElement extends HTMLElement {
     }
     return this.#sessionRequest;
   }
-
-  #loadSession = async () => {
-    try {
-      await this.#ensureSession();
-    } catch (error) {
-      if (this.#state !== STATE.IDLE) return;
-      if (error instanceof ApiError && (error.status === 423 || error.code === ERROR_CODES.LOCKED)) {
-        const until = error.lockedUntil
-          || (error.retryAfter ? this.#now() + error.retryAfter * 1000 : this.#now() + 15 * 60 * 1000);
-        this.#enterLocked('attempts', until, {
-          code: ERROR_CODES.LOCKED,
-          message: error.message || 'Too many attempts. Wait before trying again.',
-        }, false);
-      }
-      // Other failures leave the instance idle and session-less: the first
-      // click retries through #run().
-    }
-  };
 
   #refresh = async () => {
     if (
@@ -990,74 +951,24 @@ class BePowElement extends HTMLElement {
       this.#ticketField = null;
     }
   }
-
-  #submitAuto = async () => {
-    if (!this.#form || this.#submitting) return;
-    this.#submitting = true;
-    this.#view?.setSubmitting(true);
-    this.#setStatus('status.submitting');
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SUBMIT_TIMEOUT_MS);
-
-    try {
-      const formData = new FormData(this.#form);
-      const response = await fetch(this.#apiBase(), {
-        method: 'POST',
-        body: formData,
-        credentials: 'same-origin',
-        signal: controller.signal,
-      });
-
-      let data = {};
-      const text = await response.text();
-      if (text) {
-        try {
-          data = JSON.parse(text);
-        } catch {
-          data = {};
-        }
-      }
-
-      if (!response.ok) {
-        const code = data?.error?.code || ERROR_CODES.SUBMIT_FAILED;
-        const message = data?.error?.message || this.#t('error.submitFailed');
-        this.#setState(STATE.ERROR);
-        this.#view?.setChecked(false);
-        this.#setError(null, {}, null, message);
-        this.#emitError(code, message, null);
-        return;
-      }
-
-      this.#tokenExp = null;
-      this.#tokenTotal = 0;
-      this.#view?.showFullBorder();
-      this.#setStatus('status.submitted');
-      this.#emit(EVENTS.SUBMITTED, {
-        formId: this.#name,
-        status: response.status,
-        redirect: data?.redirect || null,
-      });
-      if (data?.redirect) window.location.assign(data.redirect);
-    } catch {
-      this.#setState(STATE.ERROR);
-      this.#view?.setChecked(false);
-      this.#setError('error.submitNetwork');
-      this.#emitError(ERROR_CODES.SUBMIT_FAILED, this.#errorText(), null);
-    } finally {
-      clearTimeout(timer);
-      this.#submitting = false;
-      this.#view?.setSubmitting(false);
-      this.#removeTicket();
-      this.#ticket = null;
-      this.#needsSession = true;
-      this.#attemptsLeft = null;
-    }
-  };
 }
 
 function isAbort(error) {
   return Boolean(error) && (error.name === 'AbortError' || error.code === 20);
+}
+
+function waitForStylesheet(link) {
+  return new Promise((resolve) => {
+    if (link.sheet) {
+      resolve();
+      return;
+    }
+    link.addEventListener('load', () => resolve(), { once: true });
+    link.addEventListener('error', () => {
+      // Rendering stays blocked: an unstyled captcha must never be shown.
+      console.error('[be-pow] stylesheet failed to load; the component stays unrendered.');
+    }, { once: true });
+  });
 }
 
 if (!customElements.get(TAG)) {

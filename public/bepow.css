@@ -120,25 +120,34 @@ be-pow {
 }
 
 .bp-root[data-busy="true"] {
-    border-color: var(--bepow-accent);
+    border-color: color-mix(in srgb, var(--bepow-accent) 50%, transparent);
+    background: color-mix(in srgb, var(--bepow-accent) 5%, transparent);
 }
 .bp-root[data-busy="true"] .bp-status {
     color: var(--bepow-accent);
 }
 
 .bp-root[data-state="success"] {
-    border-color: var(--bepow-success);
+    border-color: color-mix(in srgb, var(--bepow-success) 50%, transparent);
+    background: color-mix(in srgb, var(--bepow-success) 5%, transparent);
 }
 
 .bp-root[data-state="attempts"],
 .bp-root[data-reason="expired"] {
-    border-color: var(--bepow-warning);
+    border-color: color-mix(in srgb, var(--bepow-warning) 50%, transparent);
+    background: color-mix(in srgb, var(--bepow-warning) 5%, transparent);
+}
+
+.bp-root[data-reason="expired"] .bp-status,
+.bp-root[data-reason="expired"] .bp-icon-clock {
+    color: var(--bepow-warning);
 }
 
 .bp-root[data-state="error"],
 .bp-root[data-state="invalid"],
 .bp-root[data-state="locked"] {
-    border-color: var(--bepow-danger);
+    border-color: color-mix(in srgb, var(--bepow-danger) 50%, transparent);
+    background: color-mix(in srgb, var(--bepow-danger) 5%, transparent);
 }
 
 .bp-root[data-state="success"] .bp-icon-check,
@@ -325,10 +334,6 @@ be-pow {
 .bp-root[data-busy="true"],
 .bp-root[data-busy="true"] .bp-box {
   cursor: progress;
-}
-
-.bp-root[data-submitting="true"] {
-  opacity: 0.7;
 }
 
 @media (max-width: 520px) {

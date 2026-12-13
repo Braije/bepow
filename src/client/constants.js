@@ -9,7 +9,6 @@ export const STATE = Object.freeze({
 
 export const SOLVE_TIMEOUT_MS = 20000;
 export const API_TIMEOUT_MS = 10000;
-export const SUBMIT_TIMEOUT_MS = 20000;
 
 export const DEFAULT_LABEL = 'Tick the box to validate this form';
 export const DEFAULT_API = '/rest/bepow';

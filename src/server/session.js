@@ -71,3 +71,13 @@ export async function consumeChallenge(challengeId) {
   const rows = await sql`SELECT solver_token FROM bepow_challenges WHERE id = ${challengeId} LIMIT 1`;
   return Boolean(rows.length && rows[0].solver_token === token);
 }
+
+export async function deleteChallenge(id) {
+  if (typeof id !== 'string' || !SESSION_ID_RE.test(id)) return;
+  await sql`DELETE FROM bepow_challenges WHERE id = ${id}`;
+}
+
+export async function deleteSession(id) {
+  if (typeof id !== 'string' || !SESSION_ID_RE.test(id)) return;
+  await sql`DELETE FROM bepow_sessions WHERE id = ${id}`;
+}
