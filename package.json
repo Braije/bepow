@@ -1,16 +1,17 @@
 {
   "name": "be-pow",
-  "version": "0.0.0-poc",
+  "version": "0.0.0",
   "author": "Braije Christophe",
   "private": true,
   "type": "module",
-  "description": "Proof-of-work captcha web component - POC (Bun + vanilla JS + MySQL)",
+  "description": "Proof-of-work captcha web component (Bun + vanilla JS + MySQL)",
   "scripts": {
     "build": "bun run build:js && bun run build:css",
     "build:js": "bun build src/client/bepow.js --outfile dist/bepow.js --target browser --format iife --minify && bun build src/worker/pow-worker.js --outfile dist/pow-worker.js --target browser --format iife --minify",
     "build:css": "bun build public/bepow.css --outfile dist/bepow.css --minify",
     "dev": "bun scripts/dev.js",
     "start": "bun run build && bun src/server/index.js",
-    "reset": "bun scripts/reset-db.js"
+    "reset": "bun scripts/reset-db.js",
+    "hooks:install": "bun scripts/hooks-install.js"
   }
 }

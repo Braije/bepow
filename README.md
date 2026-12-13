@@ -1,4 +1,4 @@
-# be-pow (POC)
+# be-pow
 
 ![be-pow solving a proof of work](checking.png)
 
@@ -6,7 +6,7 @@ Proof-of-work **validation-ticket** component for web forms. The user ticks a ch
 
 **Stack:** Bun · vanilla JavaScript · native MySQL (`Bun.SQL`) · zero runtime dependency.
 
-> Status: POC / baseline with an automated Bun test suite. The approach is validated on this base; production rollout still requires the hardening notes below.
+> Status: baseline with an automated Bun test suite. The approach is validated on this base; production rollout still requires the hardening notes below.
 
 ## What it is — and what it is not
 
@@ -23,10 +23,13 @@ The ticket is signed by the `be-pow` server after the proof of work; it is not g
 ## Requirements
 
 - **Bun 1.4+**
-- **MySQL 8+**
+- **MySQL 8+** for host mode; the Docker stack includes MySQL
+- **Docker Engine + Compose v2** for the Docker stack
 - No `bun install` needed (no dependency).
 
 ## Getting started
+
+For the all-in-Docker setup (app and MySQL), see [Docker](#docker) below.
 
 1. Copy `.env.example` to `.env`, then set at least:
 
@@ -57,6 +60,39 @@ The ticket is signed by the `be-pow` server after the proof of work; it is not g
 `bun run build` runs `build:js` (core + worker) then `build:css` (minified `dist/bepow.css`).
 
 `bun run dev` watches the sources: server changes restart the process, client/worker/shared changes rebuild and restart, `public/bepow.css` rebuilds the stylesheet, other `public/` files only log, and `database/` changes only log a reminder to run `bun run reset`.
+
+## Docker
+
+The app and MySQL can run entirely in Docker. The MySQL service is internal only; the app is published on `127.0.0.1:3100`.
+
+First start:
+
+```sh
+docker compose build
+docker compose up -d mysql
+docker compose run --rm bepow bun run reset
+docker compose up -d bepow
+```
+
+Then open <http://localhost:3100/demo>.
+
+- `docker compose run --rm bepow bun run reset` drops and recreates the database. Run it manually after a schema change; never from a Git hook.
+- The database lives in the named volume `bepow_mysql_data`: `docker compose down` keeps it, `docker compose down -v` deletes it.
+- `docker compose logs -f bepow` follows the app logs.
+- The compose service overrides `BEPOW_MYSQL_URL` to `mysql://root:@mysql:3306/bepow`; `.env` supplies the other variables, including `BEPOW_HMAC_SECRET`.
+- MySQL has no published host port; use `docker compose exec mysql mysql -uroot` for an administrative shell.
+- The host `bun run dev` and the Docker app both use port `3100`; run one at a time.
+- This compose file is a development setup: MySQL root has an empty password and is reachable only on the internal network. Use a managed database and least-privilege credentials in production.
+
+### Git hooks
+
+`bun run hooks:install` installs `pre-push`, `post-merge` and `post-rewrite` from `scripts/hook` into `.git/hooks/`.
+
+- `pre-push`: runs `bun test`; a failure aborts the push and skips the refresh. On success it refreshes the Docker stack.
+- `post-merge` / `post-rewrite`: after a `git pull` (merge, fast-forward or rebase), run the same refresh; a test failure skips the refresh.
+- The refresh is `docker compose up -d --build --force-recreate`; Docker failures are logged to `.git/bepow-ci.log` and do not block Git.
+- `BEPOW_TESTS=0` in `.env` disables the test step.
+- The hooks never run `bun run reset`; database resets stay manual.
 
 ## How it works
 
@@ -174,7 +210,7 @@ Scope: this section covers only the `<be-pow>` component. The host form — its 
 - Production configuration fails closed: a missing or short HMAC secret, or a missing explicit database URL, stops the server at startup.
 - Request bodies are capped (10 KB JSON, 64 KB demo form, 128 KB hard server limit) and all captcha/API endpoints are rate-limited. Apply a coarse limit at the edge as well when several instances run behind a proxy.
 - The ticket does not replace a CSRF token.
-- Without JavaScript, `be-pow` does not work. There is no fallback validation path: the server only accepts the signed ticket, so integrators must decide whether that exclusion is acceptable. One `be-pow` per form in this POC.
+- Without JavaScript, `be-pow` does not work. There is no fallback validation path: the server only accepts the signed ticket, so integrators must decide whether that exclusion is acceptable. One `be-pow` per form.
 
 ## Structure
 
@@ -185,8 +221,10 @@ src/server/     Bun.serve, sessions, tickets, visitors, routes
 src/shared/     shared constants and EU27 catalogs
 public/         component CSS source, demo
 database/       single schema.sql (applied by bun run reset)
-scripts/        reset, dev watcher
+scripts/        reset, Git hooks, dev watcher
 tests/          Bun unit tests + optional MySQL integration test
+Dockerfile      Bun app image
+compose.yaml    app + MySQL services and volume
 dist/           built core, worker and minified CSS (gitignored)
 ```
 
@@ -206,11 +244,20 @@ BEPOW_TEST_MYSQL_URL=mysql://root:@127.0.0.1:3306/bepow_test bun test tests/inte
 
 `BEPOW_TEST_MYSQL_URL` must differ from `BEPOW_MYSQL_URL`; the test refuses to run against the development database. It drops and recreates the test database with `bun run reset`, so the database does not need to exist beforehand. Never point `BEPOW_TEST_MYSQL_URL` at the development database.
 
+Inside the Docker network, the same tests run without publishing a MySQL port:
+
+```sh
+docker compose run --rm bepow bun test
+docker compose run --rm -e BEPOW_TEST_MYSQL_URL=mysql://root:@mysql:3306/bepow_test bepow bun test tests/integration.test.js
+```
+
 ## Troubleshooting
 
 - **`dist/bepow.js is missing`** → `bun run build`.
 - **`dist/bepow.css is missing`** → `bun run build` (the server refuses to start without the built stylesheet).
-- **EADDRINUSE** → the port is already used by another project; choose another `BEPOW_PORT` (default 3100) or free the port.
+- **EADDRINUSE** → the port is already used by another project or by the host watcher; choose another `BEPOW_PORT`, stop the host watcher, or stop the Docker stack.
+- **Docker: the app restarts before the first reset** → run `docker compose up -d mysql`, `docker compose run --rm bepow bun run reset`, then `docker compose up -d bepow`.
+- **Docker: full database reset** → `docker compose down -v`, then the first-start sequence above. This deletes the MySQL volume.
 - **MySQL connection failed** → check `BEPOW_MYSQL_URL`, then run `bun run reset` to recreate the database.
 - **`The bepow_meta table is missing` or `Unsupported schema version`** → run `bun run reset`; it drops and recreates the database from `database/schema.sql`.
 - **`429 RATE_LIMITED`** → the visitor or IP budget is exhausted; wait for `Retry-After` or raise `BEPOW_RATE_VISITOR_MAX` / `BEPOW_RATE_IP_MAX`.

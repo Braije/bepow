@@ -1,4 +1,4 @@
--- be-pow POC schema (MySQL 8+)
+-- be-pow schema (MySQL 8+)
 -- Applied to an empty database by `bun run reset`.
 -- A schema change means drop/recreate the database, then apply this file.
 -- Epoch milliseconds are stored as BIGINT for simple JS interop.

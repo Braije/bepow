@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+set -u
+
+root="$(git rev-parse --show-toplevel)"
+exec "$root/scripts/ci-run.sh" "$(basename "$0")" "$@"
