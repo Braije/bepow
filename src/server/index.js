@@ -1,6 +1,6 @@
-import { config } from './config.js';
+import { config, configErrors, configWarnings } from './config.js';
 import { closeDb, pingDb } from './db.js';
-import { HTML_CSP, errorResponse } from './http.js';
+import { HTML_CSP, errorResponse, json } from './http.js';
 import { handleScript, loadCore } from './routes/script.js';
 import { handleSession } from './routes/session.js';
 import { handleChallenge } from './routes/challenge.js';
@@ -9,8 +9,13 @@ import { handleCheck } from './routes/check.js';
 import { handleRedeem } from './routes/redeem.js';
 import { handleDemoSubmit } from './routes/demo.js';
 import { handleLocale } from './routes/i18n.js';
+import { assertSchema, SCHEMA_VERSION } from './schema.js';
+import { inc, snapshot } from './metrics.js';
 
 const ROOT = new URL('../../', import.meta.url);
+const MAX_REQUEST_BODY = 128 * 1024;
+
+let inFlight = 0;
 
 async function serveFile(relativePath, contentType) {
   const file = Bun.file(new URL(relativePath, ROOT));
@@ -38,10 +43,33 @@ async function serveDemo() {
   });
 }
 
+async function handleHealth() {
+  const started = performance.now();
+  try {
+    await pingDb();
+    return json({
+      status: 'ok',
+      schema: SCHEMA_VERSION,
+      uptime_s: snapshot().uptime_s,
+      db_latency_ms: Math.max(0, Math.round(performance.now() - started)),
+    });
+  } catch (error) {
+    console.error('[bepow] healthz failed:', error?.message || error);
+    return json({ status: 'unavailable' }, 503);
+  }
+}
+
 async function handle(request, server) {
   const url = new URL(request.url);
   const { pathname } = url;
   const method = request.method.toUpperCase();
+
+  if (method === 'GET' && pathname === '/healthz') {
+    return handleHealth();
+  }
+  if (method === 'GET' && pathname === '/metrics') {
+    return json(snapshot());
+  }
 
   if (method === 'GET' && (pathname === '/' || pathname === '/demo' || pathname === '/demo.html')) {
     return serveDemo();
@@ -93,6 +121,17 @@ async function handle(request, server) {
 }
 
 async function main() {
+  for (const warning of configWarnings) {
+    console.warn(`[bepow] ${warning}`);
+  }
+  if (configErrors.length) {
+    for (const error of configErrors) {
+      console.error(`[bepow] ${error}`);
+    }
+    console.error('[bepow] Refusing to start with an invalid configuration.');
+    process.exit(1);
+  }
+
   try {
     loadCore();
   } catch (error) {
@@ -108,9 +147,10 @@ async function main() {
 
   try {
     await pingDb();
+    await assertSchema();
   } catch (error) {
-    console.error('[bepow] MySQL connection failed:', error.message);
-    console.error('[bepow] Check BEPOW_MYSQL_URL, create the database, then run: bun run migrate');
+    console.error('[bepow] Database check failed:', error.message);
+    console.error('[bepow] Check BEPOW_MYSQL_URL, then run: bun run reset');
     process.exit(1);
   }
 
@@ -118,11 +158,24 @@ async function main() {
   try {
     server = Bun.serve({
       port: config.port,
+      maxRequestBodySize: MAX_REQUEST_BODY,
+      idleTimeout: 30,
       fetch: async (request, bunServer) => {
+        if (inFlight >= config.maxInFlight) {
+          inc('server_busy');
+          return json(
+            { error: { code: 'SERVER_BUSY', message: 'Server busy. Try again later.' } },
+            503,
+            { 'retry-after': '1' },
+          );
+        }
+        inFlight += 1;
         try {
           return await handle(request, bunServer);
         } catch (error) {
           return errorResponse(error);
+        } finally {
+          inFlight -= 1;
         }
       },
     });
@@ -136,7 +189,9 @@ async function main() {
   }
 
   console.log(`[bepow] listening on http://localhost:${server.port}/demo`);
-  console.log(`[bepow] difficulty=${config.difficulty} maxAttempts=${config.maxAttempts} sessionTtl=${config.sessionTtlMs}ms`);
+  console.log(`[bepow] schema=${SCHEMA_VERSION} difficulty=${config.difficulty} maxAttempts=${config.maxAttempts} sessionTtl=${config.sessionTtlMs}ms`);
+  console.log(`[bepow] rateLimit=${config.rateLimit.visitorMax}/visitor ${config.rateLimit.ipMax}/ip per ${config.rateLimit.windowMs}ms maxInFlight=${config.maxInFlight}`);
+  console.log(`[bepow] purge every ${config.purge.intervalMs}ms (margin ${config.purge.expiryMarginMs}ms, visitor retention ${config.purge.visitorRetentionMs}ms)`);
 
   const shutdown = async () => {
     await server.stop();

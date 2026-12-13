@@ -2,6 +2,10 @@ import { HttpError } from '../errors.js';
 import { HTML_CSP } from '../http.js';
 import { parseSubmission } from '../payload.js';
 import { redeemTicket } from '../ticket.js';
+import { resolveIpHash } from '../visitor.js';
+import { enforceRateLimit } from '../limits.js';
+import { inc } from '../metrics.js';
+import { schedulePurge } from '../purge.js';
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
@@ -37,10 +41,13 @@ function errorPage(message) {
 </html>`;
 }
 
-export async function handleDemoSubmit(request) {
+export async function handleDemoSubmit(request, server) {
   try {
+    enforceRateLimit('redeem', { ipHash: resolveIpHash(request, server) });
     const parsed = await parseSubmission(request);
     await redeemTicket(parsed.ticket, parsed.payloadHash);
+    inc('demo_submissions');
+    schedulePurge();
     return new Response(null, {
       status: 303,
       headers: { location: '/demo?ok=1' },

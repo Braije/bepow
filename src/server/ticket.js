@@ -27,7 +27,7 @@ export function issueTicket({ sessionId, formId, challengeId }) {
   return { token: `v1.${body}.${signature}`, payload, expiresAt };
 }
 
-export function decodeTicket(token) {
+export function decodeTicket(token, { now = Date.now() } = {}) {
   if (typeof token !== 'string' || token.length === 0 || token.length > MAX_TOKEN_LENGTH) {
     throw new HttpError(401, 'TICKET_INVALID', 'Invalid token.');
   }
@@ -51,16 +51,17 @@ export function decodeTicket(token) {
     || typeof payload.sid !== 'string'
     || typeof payload.fid !== 'string'
     || typeof payload.exp !== 'number'
+    || !Number.isFinite(payload.exp)
   ) {
     throw new HttpError(401, 'TICKET_INVALID', 'Invalid token payload.');
   }
+  if (payload.exp <= now) throw new HttpError(410, 'TICKET_EXPIRED', 'Token expired.');
   return payload;
 }
 
 export async function verifyTicket(token, { formId = null, payloadHash = null } = {}) {
-  const payload = decodeTicket(token);
   const now = Date.now();
-  if (payload.exp <= now) throw new HttpError(410, 'TICKET_EXPIRED', 'Token expired.');
+  const payload = decodeTicket(token, { now });
   if (formId && payload.fid !== formId) {
     throw new HttpError(409, 'TICKET_FORM_MISMATCH', 'Form mismatch.');
   }

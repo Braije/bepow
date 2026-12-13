@@ -1,7 +1,7 @@
 import { config } from '../config.js';
 import { sql } from '../db.js';
 import { HttpError } from '../errors.js';
-import { json, readJson } from '../http.js';
+import { json, readJsonObject } from '../http.js';
 import {
   getSession,
   incrementAttempts,
@@ -13,11 +13,15 @@ import {
 import { getLock, lockVisitor, resolveVisitor } from '../visitor.js';
 import { issueTicket } from '../ticket.js';
 import { sha256Hex } from '../crypto.js';
+import { enforceRateLimit } from '../limits.js';
+import { inc } from '../metrics.js';
 
 async function failSolve(session, fingerprintKey, attempts, code, message) {
+  inc('solves_failed');
   if (attempts >= config.maxAttempts) {
     await markSession(session.id, 'burned');
     const until = await lockVisitor(session.visitor_key, fingerprintKey);
+    inc('locks');
     throw new HttpError(423, 'LOCKED', 'Too many attempts. Try again later.', {
       retry_after: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
       locked_until: until,
@@ -32,13 +36,15 @@ async function failSolve(session, fingerprintKey, attempts, code, message) {
 }
 
 export async function handleSolve(request, server) {
-  const body = await readJson(request);
+  const body = await readJsonObject(request);
+  const visitor = resolveVisitor(request, server);
+  enforceRateLimit('solve', { ipHash: visitor.ipHash });
+
   const { sid, challenge_id: challengeId, nonce } = body;
 
   const session = await getSession(sid);
   if (!session) throw new HttpError(404, 'SESSION_UNKNOWN', 'Unknown session.');
-
-  const visitor = resolveVisitor(request, server);
+  enforceRateLimit('solve', { visitorKey: session.visitor_key });
 
   const now = Date.now();
   if (Number(session.expires_at) <= now) {
@@ -106,6 +112,8 @@ export async function handleSolve(request, server) {
   await markSession(sid, 'solved');
   await deleteChallenge(challengeId);
   await deleteSession(sid);
+
+  inc('solves_ok');
 
   return json({
     field: {

@@ -1,8 +1,10 @@
 import { TICKET_FIELD_RE } from '../shared/protocol.js';
 import { sha256Hex } from './crypto.js';
 import { HttpError } from './errors.js';
+import { FORM_BODY_LIMIT, assertBodySize } from './http.js';
 
 export async function parseSubmission(request) {
+  assertBodySize(request, FORM_BODY_LIMIT);
   let formData;
   try {
     formData = await request.formData();

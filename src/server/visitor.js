@@ -25,13 +25,17 @@ function buildCookie(id, request) {
   return `${config.cookieName}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${config.cookieMaxAge}${secure ? '; Secure' : ''}`;
 }
 
+export function resolveIpHash(request, server) {
+  const ip = requestIp(request, server);
+  return hmacHex(config.hmacSecret, `ip|${ip}`);
+}
+
 export function resolveVisitor(request, server, signals = null) {
   const cookies = parseCookies(request);
   const existing = cookies.get(config.cookieName) || '';
   const valid = COOKIE_RE.test(existing);
   const cookieId = valid ? existing : randomHex(16);
-  const ip = requestIp(request, server);
-  const ipHash = hmacHex(config.hmacSecret, `ip|${ip}`);
+  const ipHash = resolveIpHash(request, server);
   const ua = request.headers.get('user-agent') || '';
   const lang = request.headers.get('accept-language') || '';
 

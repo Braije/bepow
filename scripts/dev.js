@@ -137,6 +137,10 @@ function watchAll() {
     }
     log(`static change: public/${file} (refresh the browser)`);
   });
+
+  watchPath('database', (file) => {
+    log(`schema change: database/${file} (run: bun run reset, then restart the server)`);
+  });
 }
 
 async function shutdown() {

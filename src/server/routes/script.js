@@ -3,6 +3,9 @@ import { config } from '../config.js';
 import { resolveVisitor, ensureVisitor, getLock } from '../visitor.js';
 import { createSession, makeBoot } from '../session.js';
 import { getCatalog, normalizeLocale } from '../i18n.js';
+import { enforceRateLimit } from '../limits.js';
+import { inc } from '../metrics.js';
+import { schedulePurge } from '../purge.js';
 
 let coreSource = null;
 
@@ -24,9 +27,13 @@ export async function handleScript(request, server) {
   }
 
   const visitor = resolveVisitor(request, server);
+  enforceRateLimit('script', { visitorKey: visitor.visitorKey, ipHash: visitor.ipHash });
   await ensureVisitor(visitor);
   const lockedUntil = await getLock(visitor.visitorKey, visitor.fingerprintKey);
   const session = await createSession(visitor.visitorKey, null);
+  inc('scripts_served');
+  inc('sessions_created');
+  schedulePurge();
   const boot = makeBoot(session, lockedUntil);
 
   // ``?lang=xx`` forces a single catalog: no detection, no fallback, no

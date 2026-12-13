@@ -1,11 +1,19 @@
-import { json, readJson } from '../http.js';
+import { json, readJsonObject } from '../http.js';
 import { HttpError } from '../errors.js';
 import { resolveVisitor, ensureVisitor, getLock } from '../visitor.js';
 import { createSession, makeBoot } from '../session.js';
+import { enforceRateLimit } from '../limits.js';
+import { inc } from '../metrics.js';
+import { schedulePurge } from '../purge.js';
 
 export async function handleSession(request, server) {
-  const body = await readJson(request);
-  const visitor = resolveVisitor(request, server, body.signals || null);
+  const visitor = resolveVisitor(request, server);
+  enforceRateLimit('session', { visitorKey: visitor.visitorKey, ipHash: visitor.ipHash });
+
+  const body = await readJsonObject(request);
+  const signals = body.signals && typeof body.signals === 'object' ? body.signals : null;
+  visitor.signals = signals;
+
   await ensureVisitor(visitor);
 
   const lockedUntil = await getLock(visitor.visitorKey, visitor.fingerprintKey);
@@ -16,7 +24,10 @@ export async function handleSession(request, server) {
     });
   }
 
-  const session = await createSession(visitor.visitorKey, body.signals || null);
+  const session = await createSession(visitor.visitorKey, signals);
+  inc('sessions_created');
+  schedulePurge();
+
   const boot = makeBoot(session, null);
   return json(boot, 200, visitor.setCookie ? { 'set-cookie': visitor.setCookie } : {});
 }

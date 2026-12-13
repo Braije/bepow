@@ -1,6 +1,6 @@
 import { config } from './config.js';
 
-export const sql = new Bun.SQL(config.mysqlUrl);
+export const sql = new Bun.SQL(config.mysqlUrl, { connectionTimeout: 10 });
 
 export async function pingDb() {
   await sql`SELECT 1 AS ok`;

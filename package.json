@@ -11,6 +11,6 @@
     "build:css": "bun build public/bepow.css --outfile dist/bepow.css --minify",
     "dev": "bun scripts/dev.js",
     "start": "bun run build && bun src/server/index.js",
-    "migrate": "bun scripts/migrate.js"
+    "reset": "bun scripts/reset-db.js"
   }
 }

@@ -1,11 +1,13 @@
 import { config } from '../config.js';
 import { sql } from '../db.js';
 import { HttpError } from '../errors.js';
-import { json, readJson } from '../http.js';
+import { json, readJsonObject } from '../http.js';
 import { NAME_RE } from '../../shared/protocol.js';
 import { getSession, bindSessionForm, updateSessionSignals, markSession } from '../session.js';
 import { resolveVisitor, ensureVisitor, getLock, lockVisitor } from '../visitor.js';
 import { randomHex } from '../crypto.js';
+import { enforceRateLimit } from '../limits.js';
+import { inc } from '../metrics.js';
 
 function chooseDifficulty(signals) {
   let difficulty = config.difficulty;
@@ -15,7 +17,10 @@ function chooseDifficulty(signals) {
 }
 
 export async function handleChallenge(request, server) {
-  const body = await readJson(request);
+  const body = await readJsonObject(request);
+  const resolved = resolveVisitor(request, server, body.signals || null);
+  enforceRateLimit('challenge', { ipHash: resolved.ipHash });
+
   const { sid, form_id: formId } = body;
 
   if (!NAME_RE.test(formId || '')) {
@@ -24,6 +29,7 @@ export async function handleChallenge(request, server) {
 
   const session = await getSession(sid);
   if (!session) throw new HttpError(404, 'SESSION_UNKNOWN', 'Session inconnue.');
+  enforceRateLimit('challenge', { visitorKey: session.visitor_key });
 
   const now = Date.now();
   if (Number(session.expires_at) <= now) {
@@ -33,7 +39,6 @@ export async function handleChallenge(request, server) {
     throw new HttpError(409, session.status === 'solved' ? 'SESSION_SOLVED' : 'SESSION_CLOSED', 'Session closed.');
   }
 
-  const resolved = resolveVisitor(request, server, body.signals || null);
   await ensureVisitor({ ...resolved, visitorKey: session.visitor_key });
 
   const lockedUntil = await getLock(session.visitor_key, resolved.fingerprintKey);
@@ -57,6 +62,7 @@ export async function handleChallenge(request, server) {
   if (attempts >= config.maxAttempts) {
     await markSession(session.id, 'burned');
     const until = await lockVisitor(session.visitor_key, resolved.fingerprintKey);
+    inc('locks');
     throw new HttpError(423, 'LOCKED', 'Too many attempts. Try again later.', {
       retry_after: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
       locked_until: until,
@@ -73,6 +79,8 @@ export async function handleChallenge(request, server) {
 
   await sql`INSERT INTO bepow_challenges (id, session_id, challenge, difficulty, expires_at, consumed_at, solver_token)
             VALUES (${challengeId}, ${session.id}, ${challenge}, ${difficulty}, ${expiresAt}, NULL, NULL)`;
+
+  inc('challenges_issued');
 
   return json({
     challenge_id: challengeId,

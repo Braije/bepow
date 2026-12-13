@@ -1,7 +1,9 @@
 -- be-pow POC schema (MySQL 8+)
+-- Applied to an empty database by `bun run reset`.
+-- A schema change means drop/recreate the database, then apply this file.
 -- Epoch milliseconds are stored as BIGINT for simple JS interop.
 
-CREATE TABLE IF NOT EXISTS bepow_sessions (
+CREATE TABLE bepow_sessions (
   id CHAR(32) NOT NULL,
   form_id VARCHAR(64) NULL,
   visitor_key CHAR(64) NOT NULL,
@@ -15,7 +17,7 @@ CREATE TABLE IF NOT EXISTS bepow_sessions (
   KEY idx_sessions_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS bepow_challenges (
+CREATE TABLE bepow_challenges (
   id CHAR(32) NOT NULL,
   session_id CHAR(32) NOT NULL,
   challenge VARCHAR(128) NOT NULL,
@@ -28,7 +30,7 @@ CREATE TABLE IF NOT EXISTS bepow_challenges (
   KEY idx_challenges_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS bepow_tickets (
+CREATE TABLE bepow_tickets (
   jti CHAR(32) NOT NULL,
   session_id CHAR(32) NOT NULL,
   form_id VARCHAR(64) NOT NULL,
@@ -40,10 +42,21 @@ CREATE TABLE IF NOT EXISTS bepow_tickets (
   created_at BIGINT NOT NULL,
   PRIMARY KEY (jti),
   KEY idx_tickets_session (session_id),
-  KEY idx_tickets_expires (expires_at)
+  KEY idx_tickets_expires (expires_at),
+  KEY idx_tickets_consumed (consumed_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS bepow_visitors (
+CREATE TABLE bepow_meta (
+  name VARCHAR(64) NOT NULL,
+  value BIGINT NOT NULL,
+  PRIMARY KEY (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO bepow_meta (name, value) VALUES
+  ('schema_version', 1),
+  ('last_purge', 0);
+
+CREATE TABLE bepow_visitors (
   visitor_key CHAR(64) NOT NULL,
   fingerprint_key CHAR(64) NULL,
   strikes SMALLINT UNSIGNED NOT NULL DEFAULT 0,
