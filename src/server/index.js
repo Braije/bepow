@@ -2,6 +2,7 @@ import { config, configErrors, configWarnings } from './config.js';
 import { closeDb, pingDb } from './db.js';
 import { HTML_CSP, errorResponse, json } from './http.js';
 import { handleScript, loadCore } from './routes/script.js';
+import { handleSeed } from './routes/seed.js';
 import { handleChallenge } from './routes/challenge.js';
 import { handleSolve } from './routes/solve.js';
 import { handleCheck } from './routes/check.js';
@@ -89,6 +90,9 @@ async function handle(request, server) {
 
   if (method === 'GET' && pathname === '/rest/bepow/bepow.js') {
     return handleScript(request, server);
+  }
+  if (method === 'GET' && pathname === '/rest/bepow/seed') {
+    return handleSeed(request, server);
   }
   const localeMatch = /^\/rest\/bepow\/i18n\/([a-z]{2})\.json$/.exec(pathname);
   if (method === 'GET' && localeMatch) {

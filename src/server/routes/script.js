@@ -33,6 +33,7 @@ export async function handleScript(request, server) {
   inc('scripts_served');
   schedulePurge();
   const boot = makeBoot(lockedUntil);
+  inc('seeds_issued');
 
   // ``?lang=xx`` forces a single catalog: no detection, no fallback, no
   // runtime fetch. Without it, the core detects the locale and fetches the

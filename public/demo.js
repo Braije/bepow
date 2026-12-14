@@ -68,7 +68,15 @@ const SNAPSHOTS = [
     state: 'idle',
     status: DEFAULT_LABEL,
     prompt: true,
-    gauge: 0.35,
+    gauge: 0,
+  },
+  {
+    key: 'cooldown',
+    caption: 'cooldown',
+    state: 'idle',
+    status: DEFAULT_LABEL,
+    prompt: true,
+    gauge: 0.5,
   },
   {
     key: 'checking',

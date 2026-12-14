@@ -79,6 +79,18 @@ suite('integration', () => {
     return { response, data };
   }
 
+  async function getSeed() {
+    const response = await fetch(`${base}/rest/bepow/seed`, {
+      headers: cookie ? { cookie } : {},
+    });
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) cookie = setCookie.split(';')[0];
+    const data = await response.json();
+    expect(response.status).toBe(200);
+    expect(data.seed.token.startsWith('v1.')).toBe(true);
+    return data.seed.token;
+  }
+
   beforeAll(async () => {
     if (testUrl === process.env.BEPOW_MYSQL_URL) {
       throw new Error('BEPOW_TEST_MYSQL_URL must point to a separate database.');
@@ -160,9 +172,58 @@ suite('integration', () => {
     expect(JSON.stringify(metricsData)).not.toContain('integration-test-secret');
   });
 
-  test('runs the full ticket flow and cleans up terminal rows', async () => {
+  test('serves a signed session seed in the boot', async () => {
+    const response = await fetch(`${base}/rest/bepow/bepow.js`);
+    expect(response.status).toBe(200);
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) cookie = setCookie.split(';')[0];
+    const text = await response.text();
+    const match = /globalThis\.__BEPOW_BOOT__ = (\{[^\n]*\});/.exec(text);
+    expect(match).not.toBeNull();
+    const boot = JSON.parse(match[1]);
+    expect(boot.seed.token.startsWith('v1.')).toBe(true);
+    expect(boot.seed.exp).toBeGreaterThan(Date.now());
+    expect(boot.assets.css).toBeTruthy();
+
     const challenge = await post('/rest/bepow/challenge', {
       sid: null,
+      seed: boot.seed.token,
+      form_id: 'demo',
+      signals: { hardwareConcurrency: 8, touch: false },
+    });
+    expect(challenge.response.status).toBe(200);
+    expect(challenge.data.session.sid).toMatch(/^[a-f0-9]{32}$/);
+  });
+
+  test('shares one seed across instances with separate sessions', async () => {
+    const seed = await getSeed();
+    const signals = { hardwareConcurrency: 8, touch: false };
+    const first = await post('/rest/bepow/challenge', {
+      sid: null, seed, form_id: 'contact_a', signals,
+    });
+    const second = await post('/rest/bepow/challenge', {
+      sid: null, seed, form_id: 'contact_b', signals,
+    });
+    expect(first.response.status).toBe(200);
+    expect(second.response.status).toBe(200);
+    expect(first.data.session.sid).not.toBe(second.data.session.sid);
+  });
+
+  test('requires a session seed for the first challenge', async () => {
+    const challenge = await post('/rest/bepow/challenge', {
+      sid: null,
+      form_id: 'demo',
+      signals: { hardwareConcurrency: 8, touch: false },
+    });
+    expect(challenge.response.status).toBe(401);
+    expect(challenge.data.error.code).toBe('SEED_INVALID');
+  });
+
+  test('runs the full ticket flow and cleans up terminal rows', async () => {
+    const seed = await getSeed();
+    const challenge = await post('/rest/bepow/challenge', {
+      sid: null,
+      seed,
       form_id: 'demo',
       signals: { hardwareConcurrency: 8, touch: false },
     });
@@ -183,6 +244,7 @@ suite('integration', () => {
 
     const afterSolve = await post('/rest/bepow/challenge', {
       sid,
+      seed,
       form_id: 'demo',
     });
     expect(afterSolve.response.status).toBe(200);
@@ -202,8 +264,10 @@ suite('integration', () => {
   });
 
   test('redeems a ticket through the demo form and redirects', async () => {
+    const seed = await getSeed();
     const challenge = await post('/rest/bepow/challenge', {
       sid: null,
+      seed,
       form_id: 'contact_a',
       signals: { hardwareConcurrency: 8, touch: false },
     });
@@ -233,8 +297,10 @@ suite('integration', () => {
   });
 
   test('locks the visitor after the configured number of failures', async () => {
+    const seed = await getSeed();
     let challenge = await post('/rest/bepow/challenge', {
       sid: null,
+      seed,
       form_id: 'demo',
       signals: { hardwareConcurrency: 8, touch: false },
     });
@@ -245,6 +311,7 @@ suite('integration', () => {
       if (attempt > 1) {
         challenge = await post('/rest/bepow/challenge', {
           sid,
+          seed,
           form_id: 'demo',
         });
         expect(challenge.response.status).toBe(200);
@@ -267,6 +334,7 @@ suite('integration', () => {
 
     const locked = await post('/rest/bepow/challenge', {
       sid: null,
+      seed,
       form_id: 'demo',
       signals: { hardwareConcurrency: 8, touch: false },
     });

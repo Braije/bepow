@@ -106,6 +106,10 @@ body.demo-page {
     color: var(--demo-idle);
 }
 
+.demo-state[data-demo-state="cooldown"] .demo-state-name {
+    color: var(--demo-idle);
+}
+
 .demo-state[data-demo-state="checking"] .demo-state-name {
     color: var(--demo-accent);
 }
@@ -122,6 +126,20 @@ body.demo-page {
 
 .demo-state[data-demo-state="expired"] .demo-state-name {
     color: var(--demo-warning);
+}
+
+.demo-state[data-demo-state="cooldown"] .bp-gauge-value {
+    color: var(--bepow-accent);
+    animation: demo-cooldown 5s linear infinite;
+}
+
+@keyframes demo-cooldown {
+    from {
+        stroke-dashoffset: 0;
+    }
+    to {
+        stroke-dashoffset: 1;
+    }
 }
 
 @media all {
@@ -156,5 +174,11 @@ body.demo-page {
 @media (max-width: 640px) {
     .demo-states {
         grid-template-columns: 1fr;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .demo-state[data-demo-state="cooldown"] .bp-gauge-value {
+        animation: none;
     }
 }

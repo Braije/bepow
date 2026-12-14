@@ -1,28 +1,36 @@
 import { config } from './config.js';
 import { sql } from './db.js';
 import { randomHex } from './crypto.js';
+import { issueSeed } from './seed.js';
 
 const SESSION_ID_RE = /^[a-f0-9]{32}$/;
 
 export function makeBoot(lockedUntil = null) {
+  const now = Date.now();
   return {
-    now: Date.now(),
+    now,
     assets: config.assets,
     lockedUntil: lockedUntil ? Number(lockedUntil) : null,
+    seed: issueSeed({ now }),
   };
 }
 
-export async function createSession(visitorKey, signals) {
-  const now = Date.now();
-  const expiresAt = now + config.sessionTtlMs;
+export async function createSession(
+  visitorKey,
+  signals,
+  { now = Date.now(), expiresAt = now + config.sessionTtlMs } = {},
+) {
+  const ttlEnd = now + config.sessionTtlMs;
+  const requested = Number(expiresAt);
+  const exp = Number.isFinite(requested) ? Math.min(requested, ttlEnd) : ttlEnd;
   const id = randomHex(16);
   await sql`INSERT INTO bepow_sessions (id, form_id, visitor_key, expires_at, attempts, status, signals, created_at)
-            VALUES (${id}, NULL, ${visitorKey}, ${expiresAt}, 0, 'open', ${signals ? JSON.stringify(signals) : null}, ${now})`;
+            VALUES (${id}, NULL, ${visitorKey}, ${exp}, 0, 'open', ${signals ? JSON.stringify(signals) : null}, ${now})`;
   return {
     id,
     form_id: null,
     visitor_key: visitorKey,
-    expires_at: expiresAt,
+    expires_at: exp,
     attempts: 0,
     status: 'open',
     signals: null,

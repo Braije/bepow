@@ -1,6 +1,7 @@
 import { ERROR_CODES, EVENTS, TICKET_FIELD_RE } from '../shared/protocol.js';
 import {
   ApiError,
+  fetchSeed,
   requestChallenge,
   submitSolution,
 } from './api.js';
@@ -46,6 +47,8 @@ class BePowElement extends HTMLElement {
   #boot = null;
   #offset = 0;
   #sid = null;
+  #seedToken = null;
+  #seedExp = null;
   #sessionExp = null;
   #sessionTotal = 0;
   #tokenExp = null;
@@ -128,6 +131,8 @@ class BePowElement extends HTMLElement {
     }
     this.#removeTicket();
     this.#ticket = null;
+    this.#seedToken = null;
+    this.#seedExp = null;
     this.#view?.destroy();
     this.#view = null;
     this.#form = null;
@@ -197,9 +202,8 @@ class BePowElement extends HTMLElement {
     if (wasSuccess) {
       this.#sid = null;
       this.#needsSession = true;
-      this.#sessionExp = null;
-      this.#sessionTotal = 0;
-      this.#view?.showFullBorder();
+      this.#restoreSeed();
+      this.#startTimer();
     } else {
       this.#needsSession = false;
       this.#startTimer();
@@ -274,12 +278,19 @@ class BePowElement extends HTMLElement {
       return;
     }
 
+    if (
+      !this.#seedToken
+      && !this.#applySeed(this.#boot.seed, this.#boot.now, this.#boot.lockedUntil)
+    ) {
+      this.#failConfig(
+        ERROR_CODES.BOOT_MISSING,
+        'error.bootMissing',
+      );
+      return;
+    }
+    this.#restoreSeed();
+
     this.#sid = null;
-    this.#offset = Number(this.#boot.now) - Date.now();
-    this.#sessionExp = null;
-    this.#sessionTotal = 0;
-    this.#lockUntil = this.#boot.lockedUntil ? Number(this.#boot.lockedUntil) : null;
-    this.#lockTotal = this.#lockUntil ? Math.max(1, this.#lockUntil - this.#now()) : 0;
     this.#ticket = null;
     this.#tokenExp = null;
     this.#tokenTotal = 0;
@@ -301,7 +312,6 @@ class BePowElement extends HTMLElement {
     this.#setStatus(null);
     this.#view?.showRefresh(false);
     this.#view?.setDisabled(false);
-    this.#view?.showFullBorder();
     this.#startTimer();
   }
 
@@ -316,6 +326,8 @@ class BePowElement extends HTMLElement {
     this.#setError(key);
     this.#view?.showFullBorder();
     this.#view?.showRefresh(false);
+    this.#seedToken = null;
+    this.#seedExp = null;
     this.#emitError(code, this.#errorText(), null);
   }
 
@@ -513,6 +525,7 @@ class BePowElement extends HTMLElement {
       const challenge = await requestChallenge(
         this.#apiBase(),
         this.#sid,
+        this.#seedToken,
         this.#name,
         this.#signals.snapshot(),
         { signal: abort.signal },
@@ -595,7 +608,13 @@ class BePowElement extends HTMLElement {
         return;
       }
 
-      if (['SESSION_EXPIRED', 'SESSION_CLOSED', 'TOKEN_EXPIRED'].includes(error.code)) {
+      if ([
+        'SESSION_EXPIRED',
+        'SESSION_CLOSED',
+        'TOKEN_EXPIRED',
+        'SEED_EXPIRED',
+        'SEED_INVALID',
+      ].includes(error.code)) {
         this.#enterLocked('expired', null, {
           code: error.code === 'TOKEN_EXPIRED'
             ? ERROR_CODES.TOKEN_EXPIRED
@@ -708,6 +727,30 @@ class BePowElement extends HTMLElement {
     }
   }
 
+  #applySeed(seed, now, lockedUntil) {
+    if (!seed || typeof seed.token !== 'string' || !seed.token) return false;
+    const exp = Number(seed.exp);
+    if (!Number.isFinite(exp)) return false;
+
+    this.#seedToken = seed.token;
+    this.#seedExp = exp;
+    const serverNow = Number(now);
+    if (Number.isFinite(serverNow)) this.#offset = serverNow - Date.now();
+    this.#sessionExp = exp;
+    this.#sessionTotal = Math.max(1, exp - this.#now());
+    this.#lockUntil = lockedUntil ? Number(lockedUntil) : null;
+    this.#lockTotal = this.#lockUntil ? Math.max(1, this.#lockUntil - this.#now()) : 0;
+    this.#needsSession = true;
+    return true;
+  }
+
+  #restoreSeed() {
+    if (!this.#seedToken || !Number.isFinite(this.#seedExp)) return false;
+    this.#sessionExp = this.#seedExp;
+    this.#sessionTotal = Math.max(1, this.#seedExp - this.#now());
+    return true;
+  }
+
   #applySession(session) {
     if (!session || typeof session.sid !== 'string' || !session.sid) return;
     this.#sid = session.sid;
@@ -718,7 +761,7 @@ class BePowElement extends HTMLElement {
     this.#startTimer();
   }
 
-  #refresh = () => {
+  #refresh = async () => {
     if (
       this.#state === STATE.LOCKED
       && this.#lockedReason === 'attempts'
@@ -737,26 +780,67 @@ class BePowElement extends HTMLElement {
     this.#sid = null;
     this.#sessionExp = null;
     this.#sessionTotal = 0;
+    this.#seedToken = null;
+    this.#seedExp = null;
     this.#needsSession = true;
     this.#attemptsLeft = null;
     this.#lockedReason = null;
     this.#lockUntil = null;
     this.#lockTotal = 0;
     this.#milestones.clear();
+    this.#milestoneKey = '';
 
-    this.#setState(STATE.IDLE);
+    this.#setState(STATE.CHECKING);
     this.#view?.setChecked(false);
-    this.#setStatus(null);
+    this.#setStatus('status.newSession');
     this.#view?.showRefresh(false);
     this.#view?.setRefreshEnabled(false);
-    this.#view?.showFullBorder();
-    this.#startTimer();
 
-    if (
-      restoreFocus
-      && (document.activeElement === document.body || this.#view?.hasFocus())
-    ) {
-      this.#view?.focusRoot();
+    const runId = ++this.#runId;
+    const abort = new AbortController();
+    this.#abort = abort;
+
+    try {
+      const response = await fetchSeed(this.#apiBase(), { signal: abort.signal });
+      if (runId !== this.#runId) return;
+
+      if (!this.#applySeed(response.seed, response.now, response.lockedUntil)) {
+        throw new ApiError('SEED_INVALID', 'Invalid session seed.', 0, {});
+      }
+
+      if (response.lockedUntil && Number(response.lockedUntil) > this.#now()) {
+        this.#enterLocked('attempts', Number(response.lockedUntil), {
+          code: ERROR_CODES.LOCKED,
+        });
+        return;
+      }
+
+      this.#setState(STATE.IDLE);
+      this.#view?.setChecked(false);
+      this.#setStatus(null);
+      this.#view?.showRefresh(false);
+      this.#view?.setRefreshEnabled(false);
+      this.#startTimer();
+
+      if (
+        restoreFocus
+        && (document.activeElement === document.body || this.#view?.hasFocus())
+      ) {
+        this.#view?.focusRoot();
+      }
+    } catch (error) {
+      if (runId !== this.#runId) return;
+      if (isAbort(error)) return;
+      this.#handleError(error);
+      if (this.#state === STATE.ERROR) {
+        // Without a seed the next tick cannot start a session: keep the
+        // refresh retry visible and disable the misleading checkbox path.
+        this.#view?.showRefresh(true);
+        this.#view?.setRefreshEnabled(true);
+        this.#view?.setDisabled(true);
+      }
+    } finally {
+      if (this.#abort === abort) this.#abort = null;
     }
   };
 

@@ -4,6 +4,7 @@ import { HttpError } from '../errors.js';
 import { json, readJsonObject } from '../http.js';
 import { NAME_RE } from '../../shared/protocol.js';
 import { createSession, getSession, bindSessionForm, updateSessionSignals, markSession } from '../session.js';
+import { verifySeed } from '../seed.js';
 import { resolveVisitor, ensureVisitor, getLock, lockVisitor } from '../visitor.js';
 import { randomHex } from '../crypto.js';
 import { enforceRateLimit } from '../limits.js';
@@ -22,7 +23,7 @@ export async function handleChallenge(request, server) {
   const resolved = resolveVisitor(request, server, body.signals || null);
   enforceRateLimit('challenge', { ipHash: resolved.ipHash });
 
-  const { sid, form_id: formId } = body;
+  const { sid, seed, form_id: formId } = body;
 
   if (!NAME_RE.test(formId || '')) {
     throw new HttpError(400, 'INVALID_FORM', 'Invalid form_id.');
@@ -48,8 +49,17 @@ export async function handleChallenge(request, server) {
     });
   }
 
+  let seedPayload = null;
+  if (seed != null) seedPayload = verifySeed(seed, { now });
+
   if (!session) {
-    session = await createSession(visitorKey, body.signals || null);
+    if (!seedPayload) {
+      throw new HttpError(401, 'SEED_INVALID', 'A session seed is required.');
+    }
+    session = await createSession(visitorKey, body.signals || null, {
+      now,
+      expiresAt: seedPayload.exp,
+    });
     inc('sessions_created');
   }
 
@@ -61,8 +71,12 @@ export async function handleChallenge(request, server) {
 
   if (fresh.form_id !== formId) {
     // The session is already bound to another form. Give this form its own
-    // session instead of forcing the client to make a separate call.
-    fresh = await createSession(visitorKey, body.signals || null);
+    // session instead of forcing the client to make a separate call. The new
+    // session never outlives the page seed.
+    const expiresAt = seedPayload
+      ? Math.min(now + config.sessionTtlMs, seedPayload.exp)
+      : now + config.sessionTtlMs;
+    fresh = await createSession(visitorKey, body.signals || null, { now, expiresAt });
     inc('sessions_created');
     fresh = await bindSessionForm(fresh.id, formId);
     if (!fresh) throw new HttpError(404, 'SESSION_UNKNOWN', 'Unknown session.');

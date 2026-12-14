@@ -19,7 +19,12 @@ function joinPath(base, path) {
   return `${String(base || '').replace(/\/+$/, '')}${path}`;
 }
 
-async function postJSON(base, path, body, { timeoutMs = API_TIMEOUT_MS, signal } = {}) {
+async function requestJSON(base, path, {
+  method = 'GET',
+  body,
+  timeoutMs = API_TIMEOUT_MS,
+  signal,
+} = {}) {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -35,10 +40,15 @@ async function postJSON(base, path, body, { timeoutMs = API_TIMEOUT_MS, signal }
 
   try {
     const response = await fetch(joinPath(base, path), {
-      method: 'POST',
+      method,
       credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      cache: 'no-store',
+      ...(body === undefined
+        ? {}
+        : {
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
       signal: controller.signal,
     });
 
@@ -70,8 +80,16 @@ async function postJSON(base, path, body, { timeoutMs = API_TIMEOUT_MS, signal }
   }
 }
 
-export function requestChallenge(api, sid, formId, signals, options) {
-  return postJSON(api, '/challenge', { sid, form_id: formId, signals }, options);
+function postJSON(base, path, body, options) {
+  return requestJSON(base, path, { ...options, method: 'POST', body });
+}
+
+export function fetchSeed(api, options) {
+  return requestJSON(api, '/seed', options);
+}
+
+export function requestChallenge(api, sid, seed, formId, signals, options) {
+  return postJSON(api, '/challenge', { sid, seed, form_id: formId, signals }, options);
 }
 
 export function submitSolution(api, sid, challengeId, nonce, durationMs, options) {
