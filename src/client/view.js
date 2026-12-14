@@ -1,16 +1,18 @@
 let viewCounter = 0;
 
-export function createView(host, { label, strings }) {
+export function createView(host, { label, context, strings }) {
   const uid = `bepow-${++viewCounter}`;
   const inputId = `${uid}-input`;
   const statusId = `${uid}-status`;
   const helpId = `${uid}-help`;
+  const errorId = `${uid}-error`;
 
   const root = document.createElement('span');
   root.className = 'bp-root';
   root.dataset.state = 'idle';
   root.dataset.busy = 'false';
   root.tabIndex = -1;
+  root.setAttribute('role', 'group');
   root.innerHTML = `
     <input class="bp-input" id="${inputId}" type="checkbox">
     <label class="bp-box" for="${inputId}" aria-hidden="true">
@@ -33,13 +35,16 @@ export function createView(host, { label, strings }) {
     <span class="bp-details">
       <span class="bp-line">
         <label class="bp-toggle" for="${inputId}">
-          <span class="bp-status" id="${statusId}" tabindex="-1"></span>
+          <span class="bp-status" id="${statusId}" aria-hidden="true"></span>
         </label>
         <button class="bp-refresh" type="button" aria-label="Refresh captcha" hidden>Refresh</button>
       </span>
       <span class="bp-progress" aria-hidden="true"></span>
     </span>
     <span class="bp-sr-only" id="${helpId}">Runs a local proof-of-work challenge.</span>
+    <span class="bp-sr-only bp-error" id="${errorId}"></span>
+    <span class="bp-sr-only bp-remaining" aria-live="off"></span>
+    <span class="bp-sr-only bp-hashes" aria-live="off"></span>
     <span class="bp-sr-only bp-live" role="status" aria-live="polite" aria-atomic="true"></span>
     <span class="bp-sr-only bp-alert" role="alert" aria-live="assertive" aria-atomic="true"></span>
   `;
@@ -51,18 +56,46 @@ export function createView(host, { label, strings }) {
   const live = root.querySelector('.bp-live');
   const alert = root.querySelector('.bp-alert');
   const help = root.querySelector(`#${helpId}`);
+  const errorEl = root.querySelector(`#${errorId}`);
+  const remaining = root.querySelector('.bp-remaining');
+  const hashes = root.querySelector('.bp-hashes');
   const gaugeValue = root.querySelector('.bp-gauge-value');
   const refresh = root.querySelector('.bp-refresh');
 
-  checkbox.setAttribute('aria-describedby', helpId);
+  let defaultLabel = label;
+  let currentContext = context || '';
+  let currentStrings = strings;
+
+  function applyGroupLabel() {
+    if (currentContext) root.setAttribute('aria-label', currentContext);
+    else root.removeAttribute('aria-label');
+  }
+
+  function hasMultipleInstances() {
+    const doc = root.ownerDocument;
+    const tag = host.localName;
+    if (!doc || !tag) return false;
+    return doc.getElementsByTagName(tag).length > 1;
+  }
+
+  function livePrefix() {
+    return currentContext && hasMultipleInstances() ? `${currentContext}: ` : '';
+  }
+
+  function clearInvalid() {
+    checkbox.removeAttribute('aria-invalid');
+    checkbox.removeAttribute('aria-errormessage');
+    errorEl.textContent = '';
+  }
+
   checkbox.setAttribute('aria-label', label);
+  checkbox.setAttribute('aria-describedby', helpId);
   status.textContent = label;
   status.dataset.prompt = 'true';
   help.textContent = strings.help;
   refresh.textContent = strings.refresh;
   refresh.setAttribute('aria-label', strings.refreshAria);
-
-  let defaultLabel = label;
+  applyGroupLabel();
 
   const api = {
     root,
@@ -80,7 +113,13 @@ export function createView(host, { label, strings }) {
       if (status.dataset.prompt === 'true') status.textContent = text;
     },
 
+    setContext(next) {
+      currentContext = next || '';
+      applyGroupLabel();
+    },
+
     setStrings(next) {
+      currentStrings = next;
       help.textContent = next.help;
       refresh.textContent = next.refresh;
       refresh.setAttribute('aria-label', next.refreshAria);
@@ -93,6 +132,11 @@ export function createView(host, { label, strings }) {
 
     setState(state) {
       root.dataset.state = state;
+      if (state === 'checking' || state === 'success') {
+        checkbox.setAttribute('aria-disabled', 'true');
+      } else {
+        checkbox.removeAttribute('aria-disabled');
+      }
       if (state === 'checking') checkbox.setAttribute('aria-busy', 'true');
       else checkbox.removeAttribute('aria-busy');
     },
@@ -103,30 +147,45 @@ export function createView(host, { label, strings }) {
       status.textContent = visible || defaultLabel;
       status.dataset.prompt = message ? 'false' : 'true';
       progress.textContent = '';
-      checkbox.removeAttribute('aria-invalid');
-      checkbox.removeAttribute('aria-errormessage');
+      hashes.textContent = '';
+      clearInvalid();
       alert.textContent = '';
-      live.textContent = message;
+      live.textContent = message ? `${livePrefix()}${message}` : '';
     },
 
-    setError(text, visibleText = text) {
+    setError(text, visibleText = text, { invalid = false } = {}) {
       const message = text || '';
       const visible = message ? (visibleText || message) : '';
       status.textContent = visible;
       status.dataset.prompt = 'false';
       progress.textContent = '';
-      checkbox.setAttribute('aria-invalid', 'true');
-      checkbox.setAttribute('aria-errormessage', statusId);
+      hashes.textContent = '';
       live.textContent = '';
-      alert.textContent = message;
+      if (invalid) {
+        checkbox.setAttribute('aria-invalid', 'true');
+        checkbox.setAttribute('aria-errormessage', errorId);
+        errorEl.textContent = message;
+        alert.textContent = '';
+      } else {
+        clearInvalid();
+        alert.textContent = message ? `${livePrefix()}${message}` : '';
+      }
+    },
+
+    setVisibleStatus(text) {
+      const message = text || '';
+      status.textContent = message || defaultLabel;
+      status.dataset.prompt = message ? 'false' : 'true';
     },
 
     setProgress(text) {
-      progress.textContent = text || '';
+      const value = text || '';
+      progress.textContent = value;
+      hashes.textContent = value;
     },
 
     announce(message) {
-      live.textContent = message || '';
+      live.textContent = message ? `${livePrefix()}${message}` : '';
     },
 
     setChecked(checked) {
@@ -143,8 +202,13 @@ export function createView(host, { label, strings }) {
 
     setRemaining(remainingMs, totalMs) {
       const total = Math.max(1, Number(totalMs) || 1);
-      const remaining = Math.max(0, Math.min(total, Number(remainingMs) || 0));
-      gaugeValue.setAttribute('stroke-dashoffset', String(1 - remaining / total));
+      const remainingValue = Math.max(0, Math.min(total, Number(remainingMs) || 0));
+      gaugeValue.setAttribute('stroke-dashoffset', String(1 - remainingValue / total));
+    },
+
+    setRemainingText(text) {
+      const value = text || '';
+      if (remaining.textContent !== value) remaining.textContent = value;
     },
 
     showFullBorder() {
@@ -167,13 +231,9 @@ export function createView(host, { label, strings }) {
       root.focus();
     },
 
-    focusStatus() {
-      status.focus();
-    },
-
     focusRefresh() {
       if (!refresh.hidden && !refresh.disabled) refresh.focus();
-      else status.focus();
+      else root.focus();
     },
 
     hasFocus() {
@@ -181,6 +241,9 @@ export function createView(host, { label, strings }) {
     },
   };
 
+  checkbox.addEventListener('click', (event) => {
+    if (checkbox.getAttribute('aria-disabled') === 'true') event.preventDefault();
+  });
   checkbox.addEventListener('change', (event) => {
     if (api.onChange) api.onChange(checkbox.checked, event);
   });

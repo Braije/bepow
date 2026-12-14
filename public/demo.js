@@ -27,7 +27,7 @@ const DEFAULT_LABEL = 'Tick the box to validate this form';
 
 function snapshotMarkup(uid) {
   return `
-    <span class="bp-root" data-state="idle" data-busy="false" tabindex="-1">
+    <span class="bp-root" data-state="idle" data-busy="false" tabindex="-1" role="group">
       <input class="bp-input" id="${uid}-input" type="checkbox">
       <label class="bp-box" for="${uid}-input" aria-hidden="true">
         <svg class="bp-icon bp-icon-check" viewBox="0 0 24 24" aria-hidden="true">
@@ -49,13 +49,16 @@ function snapshotMarkup(uid) {
       <span class="bp-details">
         <span class="bp-line">
           <label class="bp-toggle" for="${uid}-input">
-            <span class="bp-status" id="${uid}-status" tabindex="-1"></span>
+            <span class="bp-status" id="${uid}-status" aria-hidden="true"></span>
           </label>
           <button class="bp-refresh" type="button" aria-label="Refresh captcha" hidden>Refresh</button>
         </span>
         <span class="bp-progress" aria-hidden="true"></span>
       </span>
       <span class="bp-sr-only" id="${uid}-help">Runs a local proof-of-work challenge.</span>
+      <span class="bp-sr-only bp-error" id="${uid}-error"></span>
+      <span class="bp-sr-only bp-remaining" aria-live="off"></span>
+      <span class="bp-sr-only bp-hashes" aria-live="off"></span>
       <span class="bp-sr-only bp-live" role="status" aria-live="polite" aria-atomic="true"></span>
       <span class="bp-sr-only bp-alert" role="alert" aria-live="assertive" aria-atomic="true"></span>
     </span>`;
@@ -100,7 +103,6 @@ const SNAPSHOTS = [
     caption: 'Error',
     state: 'error',
     status: 'Invalid proof of work. (2 attempts left)',
-    invalid: true,
     alert: 'Invalid proof of work. (2 attempts left)',
     gauge: 0.35,
   },
@@ -111,7 +113,6 @@ const SNAPSHOTS = [
     reason: 'attempts',
     disabled: true,
     status: 'Too many attempts. Try again in 15 minutes.',
-    invalid: true,
     alert: 'Too many attempts. Try again in 15 minutes.',
   },
   {
@@ -121,7 +122,6 @@ const SNAPSHOTS = [
     reason: 'expired',
     disabled: true,
     status: 'Session expired. Click',
-    invalid: true,
     refresh: true,
     alert: 'Session expired. Click Refresh.',
   },
@@ -131,7 +131,6 @@ const SNAPSHOTS = [
     state: 'invalid',
     disabled: true,
     status: 'The component must be placed inside a form.',
-    invalid: true,
     alert: 'The component must be placed inside a form.',
   },
 ];
@@ -161,19 +160,20 @@ function renderSnapshots() {
     const refresh = root.querySelector('.bp-refresh');
     const gauge = root.querySelector('.bp-gauge-value');
 
+    const snapshotContext = snapshot.key;
     root.dataset.state = snapshot.state;
     root.dataset.busy = snapshot.busy ? 'true' : 'false';
+    root.setAttribute('aria-label', snapshotContext);
     if (snapshot.reason) root.dataset.reason = snapshot.reason;
 
     input.setAttribute('aria-describedby', `${uid}-help`);
     input.setAttribute('aria-label', DEFAULT_LABEL);
     input.checked = Boolean(snapshot.checked);
     input.disabled = Boolean(snapshot.disabled);
-    if (snapshot.busy) input.setAttribute('aria-busy', 'true');
-    if (snapshot.invalid) {
-      input.setAttribute('aria-invalid', 'true');
-      input.setAttribute('aria-errormessage', `${uid}-status`);
+    if (snapshot.state === 'checking' || snapshot.state === 'success') {
+      input.setAttribute('aria-disabled', 'true');
     }
+    if (snapshot.busy) input.setAttribute('aria-busy', 'true');
 
     status.textContent = snapshot.status;
     status.dataset.prompt = snapshot.prompt ? 'true' : 'false';
@@ -181,6 +181,7 @@ function renderSnapshots() {
     live.textContent = (snapshot.alert || snapshot.prompt) ? '' : snapshot.status;
     alert.textContent = snapshot.alert || '';
     refresh.hidden = !snapshot.refresh;
+    refresh.setAttribute('aria-label', 'Refresh captcha');
     gauge.setAttribute('stroke-dashoffset', String(snapshot.gauge || 0));
 
     item.append(caption, root);

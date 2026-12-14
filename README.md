@@ -197,12 +197,13 @@ Rate limits are per process and in memory. With several server instances, either
 Scope: this section covers only the `<be-pow>` component. The host form — its fields, labels, validation messages, submit buttons, error display and tab order outside the component — is the integrator's responsibility. Focus management stays inside `<be-pow>` and never moves focus into host form fields.
 
 - Native checkbox and `<label>`: keyboard `Tab` / `Space`, disabled state exposed by the platform.
-- The square, gauge and icons are `aria-hidden`; the checkbox carries the label and a screen-reader help text.
-- Normal status changes go through a polite live region; errors go through an assertive `role="alert"`. Hash progress stays visual and is not announced.
-- `aria-invalid` / `aria-errormessage` are set on errors; `aria-busy` is set on the checkbox while solving.
-- On lock or expiry, focus moves to Refresh (or to the status when Refresh is disabled); after a successful refresh it returns to the component container in idle (no focus ring, the square turns blue).
-- The gauge is `aria-hidden`; remaining-time milestones (1 minute, 30 seconds, expiry) are announced selectively.
-- Borders and focus rings target a 3:1 contrast ratio; a `forced-colors` fallback uses system colors.
+- The square, gauge and icons are `aria-hidden`; the checkbox carries one concise accessible name and a static help description.
+- Normal status changes go through a single visually hidden polite `role="status"` region; errors go through a separate assertive `role="alert"`. The visible status mirrors the message for sighted users and is `aria-hidden`, so the same text is not exposed through two accessible channels. Exact remaining time and hash progress remain available as non-live `sr-only` text and are not announced on every update.
+- `aria-disabled="true"` is exposed during `checking` and `success`; `aria-busy` is set while solving. `aria-invalid` / `aria-errormessage` are reserved for genuine input validation and are not set by current operational errors; those use the alert only.
+- The root is a named `role="group"` using the instance context only. The checkbox description contains static help only. Live and alert messages prefix the instance context only when several `<be-pow>` instances are present on the page; Refresh has a concise name without repeated context.
+- On lock or expiry, focus moves to Refresh or, when Refresh is unavailable, to the named component group; a failed Refresh returns focus to Refresh. After a successful refresh it returns to the named component group in idle (no focus ring, the square turns blue). The visible status is never a focus target.
+- The gauge is `aria-hidden`; remaining-time milestones (1 minute, 30 seconds, expiry) are announced selectively. The root `lang` follows the active translator locale.
+- A `:focus-visible` outline is provided on Refresh; the box itself has no outline (product decision). A `forced-colors` fallback uses system colors.
 - `prefers-reduced-motion` disables transitions and the dashed animation.
 - Manual validation matrix: NVDA/Chrome, VoiceOver/Safari, TalkBack/Chrome Android, keyboard, 200% zoom, forced colors and reduced motion. Not run yet in this environment.
 

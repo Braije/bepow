@@ -35,6 +35,7 @@ class BePowElement extends HTMLElement {
   #errorParams = {};
   #errorVisibleKey = null;
   #errorRaw = '';
+  #errorInvalid = false;
   #progressKey = null;
   #progressParams = {};
   #signals = new SignalCollector();
@@ -55,6 +56,8 @@ class BePowElement extends HTMLElement {
   #tokenTotal = 0;
   #lockUntil = null;
   #lockTotal = 0;
+  #lockMinutes = null;
+  #lockSeconds = null;
   #lockedReason = null;
   #needsSession = false;
   #ticket = null;
@@ -109,8 +112,10 @@ class BePowElement extends HTMLElement {
     this.#i18n = this.#i18n || createTranslator(resolveLocale(this));
     this.#view = createView(this, {
       label: this.getAttribute('label') || this.#t('ui.prompt'),
+      context: this.#name || TAG,
       strings: this.#viewStrings(),
     });
+    this.#view.root.lang = this.#i18n.locale;
     this.#view.onChange = this.#onChange;
     this.#view.onRefresh = this.#refresh;
     this.#ready = true;
@@ -259,6 +264,7 @@ class BePowElement extends HTMLElement {
       return;
     }
     this.#name = name;
+    this.#view?.setContext(this.#name || TAG);
 
     const form = findForm(this);
     if (!form) {
@@ -297,6 +303,8 @@ class BePowElement extends HTMLElement {
     this.#attemptsLeft = null;
     this.#needsSession = true;
     this.#lockedReason = null;
+    this.#lockMinutes = null;
+    this.#lockSeconds = null;
 
     this.#bindForm();
 
@@ -328,6 +336,9 @@ class BePowElement extends HTMLElement {
     this.#view?.showRefresh(false);
     this.#seedToken = null;
     this.#seedExp = null;
+    this.#lockMinutes = null;
+    this.#lockSeconds = null;
+    this.#view?.setRemainingText('');
     this.#emitError(code, this.#errorText(), null);
   }
 
@@ -357,6 +368,7 @@ class BePowElement extends HTMLElement {
     if (run !== this.#localeRun || !this.#view) return;
     if (this.#i18n.locale === translator.locale && hasCatalog(translator.locale)) return;
     this.#i18n = translator;
+    if (this.#view) this.#view.root.lang = translator.locale;
     this.#view.setStrings(this.#viewStrings());
     this.#view.setLabel(this.getAttribute('label') || this.#t('ui.prompt'));
     this.#repaint();
@@ -384,7 +396,7 @@ class BePowElement extends HTMLElement {
       const visible = this.#errorVisibleKey
         ? this.#t(this.#errorVisibleKey, this.#errorParams)
         : message;
-      this.#view.setError(message, visible);
+      this.#view.setError(message, visible, { invalid: this.#errorInvalid });
       return;
     }
     if (this.#statusKey) {
@@ -409,16 +421,18 @@ class BePowElement extends HTMLElement {
     this.#errorParams = {};
     this.#errorVisibleKey = null;
     this.#errorRaw = '';
+    this.#errorInvalid = false;
     this.#progressKey = null;
     this.#progressParams = {};
     this.#repaint();
   }
 
-  #setError(key, params = {}, visibleKey = null, raw = '') {
+  #setError(key, params = {}, visibleKey = null, raw = '', invalid = false) {
     this.#errorKey = key || null;
     this.#errorParams = params;
     this.#errorVisibleKey = visibleKey;
     this.#errorRaw = raw || '';
+    this.#errorInvalid = Boolean(invalid);
     this.#statusKey = null;
     this.#statusParams = {};
     this.#statusVisibleKey = null;
@@ -696,6 +710,9 @@ class BePowElement extends HTMLElement {
       key = `${base}.alert`;
       visibleKey = base;
     }
+    this.#lockMinutes = reason === 'attempts' ? params.minutes : null;
+    this.#lockSeconds = null;
+    if (reason !== 'attempts') this.#view?.setRemainingText('');
 
     const withRefresh = reason === 'expired';
 
@@ -787,6 +804,9 @@ class BePowElement extends HTMLElement {
     this.#lockedReason = null;
     this.#lockUntil = null;
     this.#lockTotal = 0;
+    this.#lockMinutes = null;
+    this.#lockSeconds = null;
+    this.#view?.setRemainingText('');
     this.#milestones.clear();
     this.#milestoneKey = '';
 
@@ -812,6 +832,12 @@ class BePowElement extends HTMLElement {
         this.#enterLocked('attempts', Number(response.lockedUntil), {
           code: ERROR_CODES.LOCKED,
         });
+        if (
+          restoreFocus
+          && (document.activeElement === document.body || this.#view?.hasFocus())
+        ) {
+          this.#view?.focusRefresh();
+        }
         return;
       }
 
@@ -838,6 +864,18 @@ class BePowElement extends HTMLElement {
         this.#view?.showRefresh(true);
         this.#view?.setRefreshEnabled(true);
         this.#view?.setDisabled(true);
+        if (
+          restoreFocus
+          && (document.activeElement === document.body || this.#view?.hasFocus())
+        ) {
+          this.#view?.focusRefresh();
+        }
+      } else if (
+        this.#state === STATE.LOCKED
+        && restoreFocus
+        && (document.activeElement === document.body || this.#view?.hasFocus())
+      ) {
+        this.#view?.focusRefresh();
       }
     } finally {
       if (this.#abort === abort) this.#abort = null;
@@ -878,10 +916,37 @@ class BePowElement extends HTMLElement {
           Math.max(0, remaining),
           this.#lockTotal || Math.max(1, remaining),
         );
-        if (remaining > 0) this.#trackMilestones(remaining, 'lock', this.#lockUntil);
+        if (remaining > 0) {
+          const minutes = Math.max(1, Math.ceil(remaining / 60000));
+          if (minutes !== this.#lockMinutes) {
+            this.#lockMinutes = minutes;
+            this.#errorParams = { minutes };
+            this.#view.setVisibleStatus(this.#t('lock.attempts', { minutes }));
+          }
+          if (remaining < 60000) {
+            const seconds = Math.max(1, Math.ceil(remaining / 1000));
+            if (seconds !== this.#lockSeconds) {
+              this.#lockSeconds = seconds;
+              const when = this.#i18n.relative(seconds, 'second');
+              this.#errorParams = { when };
+              this.#view.setVisibleStatus(this.#t('lock.attempts', { when }));
+            }
+          } else {
+            this.#lockSeconds = null;
+          }
+          this.#view.setRemainingText(this.#t('milestone.lock', {
+            when: remaining >= 60000
+              ? this.#i18n.relative(minutes, 'minute')
+              : this.#i18n.relative(Math.max(1, Math.ceil(remaining / 1000)), 'second'),
+          }));
+          this.#trackMilestones(remaining, 'lock', this.#lockUntil);
+        }
         if (remaining <= 0) {
           this.#lockUntil = null;
+          this.#lockMinutes = null;
+          this.#lockSeconds = null;
           this.#view.setLockReason('expired');
+          this.#view.setRemainingText('');
           this.#setStatus('lock.expired.alert', {}, 'lock.expired');
           this.#view.showRefresh(true);
           this.#view.setRefreshEnabled(true);
@@ -896,6 +961,7 @@ class BePowElement extends HTMLElement {
     const target = isToken ? this.#tokenExp : this.#sessionExp;
     const total = isToken ? this.#tokenTotal : this.#sessionTotal;
     if (!target || !Number.isFinite(target)) {
+      this.#view.setRemainingText('');
       this.#view.showFullBorder();
       return;
     }
@@ -905,7 +971,17 @@ class BePowElement extends HTMLElement {
       Math.max(0, remaining),
       total > 0 ? total : Math.max(1, remaining),
     );
-    if (remaining > 0) this.#trackMilestones(remaining, isToken ? 'token' : 'session', target);
+    if (remaining > 0) {
+      const kind = isToken ? 'token' : 'session';
+      this.#view.setRemainingText(this.#t(`milestone.${kind}`, {
+        when: remaining >= 60000
+          ? this.#i18n.relative(Math.max(1, Math.round(remaining / 60000)), 'minute')
+          : this.#i18n.relative(Math.max(1, Math.ceil(remaining / 1000)), 'second'),
+      }));
+      this.#trackMilestones(remaining, kind, target);
+    } else {
+      this.#view.setRemainingText('');
+    }
 
     if (remaining <= 0) {
       this.#needsSession = true;
@@ -940,7 +1016,8 @@ class BePowElement extends HTMLElement {
     }
     if (remaining <= 30000 && remaining > 0 && !this.#milestones.has(30000)) {
       this.#milestones.add(30000);
-      this.#view?.announce(this.#t(base, { when: this.#i18n.relative(30, 'second') }));
+      const when = this.#i18n.relative(30, 'second');
+      this.#view?.announce(this.#t(base, { when }));
     }
   }
 
